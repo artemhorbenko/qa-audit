@@ -46,14 +46,28 @@ def ice(o):
         return 0
 
 
+SEV_ORDER = ["blocker", "critical", "major", "minor", "trivial"]
+
+
+def rank_key(items, i):
+    """qa-audit ranks bugs by severity first (string sev), every other skill by ICE."""
+    it = items[i]
+    sev = it.get("sev") if isinstance(it, dict) else None
+    s = SEV_ORDER.index(sev) if isinstance(sev, str) and sev in SEV_ORDER else len(SEV_ORDER)
+    return (s, -ice(it), i)
+
+
 def top3_prefixes(a):
     for name in ("ops", "bugs"):
         items = a.get(name)
         if isinstance(items, list) and items:
-            order = sorted(range(len(items)), key=lambda i: (-ice(items[i]), i))[:3]
+            order = sorted(range(len(items)), key=lambda i: rank_key(items, i))[:3]
             pre = []
             for i in order:
                 pre += [f"{name}[{i}]", f"detail.{i + 1}", f"plans.{i + 1}"]
+                k = items[i].get("key") if isinstance(items[i], dict) else None
+                if k:
+                    pre += [f"detail.{k}", f"plans.{k}"]
             return pre
     return []
 

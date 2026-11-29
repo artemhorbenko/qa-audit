@@ -173,7 +173,7 @@ def diff_cells(old, new):
 
 
 def prev_suggestion(name, old_items, new_items, pairs, gone, fresh, old_rank, new_rank, src):
-    prefix = {"ops": "O", "bugs": "BUG-"}.get(name, "X")
+    prefix = {"ops": "T", "bugs": "BUG-"}.get(name, "X")
     out = []
 
     def pid(it, idx):
