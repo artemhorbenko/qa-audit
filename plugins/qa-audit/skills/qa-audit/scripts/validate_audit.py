@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check a QA audit.json before it becomes a report.
 
-Usage: python validate_audit.py audit.json
+Usage: python validate_audit.py audit.json [--top3]
+
+--top3 prints the computed top-3 bugs (severity, then ICE) before the first build.
 
 Errors (exit 1) break the report or the skill's rules; warnings (exit 0)
 are worth a look. Evidence image paths are checked relative to the
@@ -18,14 +20,30 @@ SEV = ["blocker", "critical", "major", "minor", "trivial"]
 LANGS = {"uk", "en"}
 STATUSES = {"ok", "demo", "no"}
 CHECK_ST = {"pass", "fail", "warn", "nc"}
-TEST_ST = {"pass", "fail", "new", "nc"}
+TEST_ST = {"pass", "fail", "new", "nc", "flaky", "warn"}
+SKIP_REASONS = {"rate_limited", "captcha", "needs_login", "would_submit", "engine_missing", "viewport_unavailable"}
+PREV_ST = {"fixed", "partial", "open", "new", "na", "decided"}
+VIA = {"opened", "api", "export", "snippet", "snapshot", "lab"}
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CRED = re.compile(r"[?&](key|api_key|apikey|token|access_token)=", re.I)
+TASK_ID = re.compile(r"^BUG-\d{2,}$")
 TOKENS = re.compile(r"\{(health|qw|n|conf|passed|failed|warned|checks|crit|tests|nc)\}")
 TEXT_KEYS = ["headline", "lead", "areasH", "flowsH", "matrixH", "bugsH", "nextH", "planH", "dataH"]
 EVID_KINDS = {"shot", "log", "console", "network", "dom", "psi", "axe"}
 # check types the bundled runner (assets/qa-tests/qa.spec.js) understands
 SUITE_TYPES = {"status", "redirect", "ga4_tag", "click_event", "form_event", "form_fields", "text", "no_text",
                "ui_language", "console_clean", "no_h_scroll", "page_links", "sitemap", "axe", "meta",
-               "tag_present", "robots_disallow"}
+               "tag_present", "robots_disallow", "consent", "error_report", "hreflang", "redirect_hop"}
+
+
+def ice(o):
+    return o.get("I", 0) * o.get("C", 0) * o.get("E", 0) if all(isinstance(o.get(k), int) for k in "ICE") else 0
+
+
+def top3(a):
+    """Bug numbers (1-based) in report order: severity, then ICE, then file order."""
+    bugs = a.get("bugs") or []
+    return sorted(range(1, len(bugs) + 1), key=lambda j: (rank(bugs[j - 1]), j))
 
 
 def rank(o):
@@ -174,6 +192,8 @@ def validate(a, base="."):
             E(f"tests[{i}].st must be one of {', '.join(sorted(TEST_ST))}")
         if t.get("area") not in AREAS:
             E(f"tests[{i}].area '{t.get('area')}' is not an area id")
+        if t.get("skipReason") and t["skipReason"] not in SKIP_REASONS:
+            E(f"tests[{i}].skipReason must be one of {', '.join(sorted(SKIP_REASONS))}")
     suite = a.get("suite")
     if suite:
         err2, warn2 = validate_suite(suite)
@@ -188,7 +208,9 @@ def validate(a, base="."):
 
     # sources and numbers
     sources = a.get("sources") or []
-    names = {s.get("name") for s in sources}
+    names = {s.get("name") for s in sources} | {s.get("id") for s in sources if s.get("id")}
+    by_ref = {s.get("id"): s for s in sources if s.get("id")}
+    by_ref.update({s.get("name"): s for s in sources})
     if not sources:
         E("sources is empty: list what was used and what was missing")
     for i, s in enumerate(sources):
@@ -200,8 +222,8 @@ def validate(a, base="."):
             if not k.get("src"):
                 E(f"kpis[{i}] '{val}' has a number but no src")
             elif k["src"] not in names:
-                E(f"kpis[{i}].src '{k['src']}' is not in sources")
-            elif next((s for s in sources if s.get("name") == k["src"]), {}).get("status") == "no":
+                E(f"kpis[{i}].src '{k['src']}' is not a source id or name")
+            elif by_ref.get(k["src"], {}).get("status") == "no":
                 E(f"kpis[{i}] cites '{k['src']}', which is marked as not available")
     for i, q in enumerate(a.get("answers") or []):
         if not q.get("q") or not q.get("a"):
@@ -215,6 +237,108 @@ def validate(a, base="."):
             E(f"glossary['{k}'] needs g and d")
     if not gl:
         W("glossary is empty: terms will have no tooltips")
+    core_err, core_warn = validate_core(a)
+    err += core_err
+    warn += core_warn
+    return err, warn
+
+
+def audit_date(a):
+    tg = a.get("target") or {}
+    for v in (tg.get("audited"), tg.get("date")):
+        if isinstance(v, str) and DATE.match(v):
+            return v
+    return None
+
+
+def validate_core(a):
+    """Optional fields shared by the audit family (core v2): skill, launch, prev,
+    decisions, attachments, next_audit, source metadata, depends, glossary aliases."""
+    import datetime
+    err, warn = [], []
+    E, W = err.append, warn.append
+    if "skill" in a and a["skill"] != "qa-audit":
+        W(f"skill is '{a['skill']}': this file may belong to another skill of the family")
+    ln = a.get("launch")
+    if ln is not None:
+        if not isinstance(ln, dict) or not isinstance(ln.get("candidate"), str) or not isinstance(ln.get("ready"), bool):
+            E("launch needs candidate (host) and ready (true/false)")
+        elif not all(isinstance(x, str) for x in ln.get("blockers") or []):
+            E("launch.blockers must be a list of strings")
+        elif ln["ready"] is False and not ln.get("blockers"):
+            W("launch.ready is false but launch.blockers is empty: say what blocks the launch")
+    for i, p in enumerate(a.get("prev") or []):
+        if not p.get("id") or not p.get("t"):
+            E(f"prev[{i}] needs id and t")
+        if p.get("st") not in PREV_ST:
+            E(f"prev[{i}].st must be one of {', '.join(sorted(PREV_ST))}")
+    dec = a.get("decisions") or []
+    for i, d in enumerate(dec):
+        if not d.get("id") or not d.get("what"):
+            E(f"decisions[{i}] needs id and what")
+    ids = [d["id"] for d in dec if d.get("id")]
+    if ids:
+        detail = a.get("detail") or {}
+        for n, b in enumerate(a.get("bugs") or [], 1):
+            blob = json.dumps([b.get("t"), detail.get(str(n), {}).get("fix")], ensure_ascii=False)
+            for did in ids:
+                if re.search(r"(?<![\w-])" + re.escape(did) + r"(?![\w-])", blob):
+                    W(f"bug #{n} mentions decided item {did}: do not re-propose what the owner decided")
+    for i, at in enumerate(a.get("attachments") or []):
+        if not at.get("name") or not at.get("path"):
+            E(f"attachments[{i}] needs name and path")
+        if at.get("rows") is not None and not isinstance(at["rows"], int):
+            E(f"attachments[{i}].rows must be a whole number or null")
+    na = a.get("next_audit")
+    if na is not None and not (isinstance(na, str) and DATE.match(na)):
+        E("next_audit must be a date YYYY-MM-DD")
+    when = audit_date(a)
+    seen = set()
+    for i, s in enumerate(a.get("sources") or []):
+        p = f"sources[{i}]"
+        if s.get("id"):
+            if s["id"] in seen:
+                E(f"{p}.id '{s['id']}' is used twice")
+            seen.add(s["id"])
+        if s.get("url") and CRED.search(str(s["url"])):
+            E(f"{p}.url carries a credential-like parameter (key=, token=…): remove it, keys stay in env vars")
+        if s.get("via") and s["via"] not in VIA:
+            E(f"{p}.via must be one of {', '.join(sorted(VIA))}")
+        if s.get("date"):
+            if not DATE.match(str(s["date"])):
+                E(f"{p}.date must be YYYY-MM-DD")
+            elif when:
+                age = (datetime.date.fromisoformat(when) - datetime.date.fromisoformat(s["date"])).days
+                if age > 14:
+                    W(f"{p} is {age} days older than the audit date: re-fetch it or say why it is still valid")
+        if len(str(s.get("note") or "")) > 80:
+            W(f"{p}.note is longer than 80 characters: keep source notes short")
+    for k, d in (a.get("detail") or {}).items():
+        for j, dep in enumerate(d.get("depends") or []):
+            if isinstance(dep, int):
+                W(f"detail[\"{k}\"].depends[{j}] is a number: write \"BUG-{dep:02d}\" (build_handoff converts it)")
+            elif not isinstance(dep, str) or not TASK_ID.match(dep):
+                E(f"detail[\"{k}\"].depends[{j}] must be a task id like \"BUG-02\"")
+            elif not 1 <= int(dep[4:]) <= len(a.get("bugs") or []):
+                E(f"detail[\"{k}\"].depends[{j}] '{dep}' does not match any bug")
+    for k, g in (a.get("glossary") or {}).items():
+        if "aliases" in g and not (isinstance(g["aliases"], list) and all(isinstance(x, str) for x in g["aliases"])):
+            E(f"glossary['{k}'].aliases must be a list of strings")
+    bugs = a.get("bugs") or []
+    for i, b in enumerate(bugs):
+        if "verified" in b and not isinstance(b["verified"], bool):
+            E(f"bugs[{i}].verified must be true or false")
+    titles = {}
+    for i, b in enumerate(bugs, 1):
+        t = re.sub(r"\W+", " ", str(b.get("t", "")).lower()).strip()
+        if t in titles:
+            W(f"bug #{i} has the same title as #{titles[t]}: merge repeats of one error into one bug (list the pages in where/evidence)")
+        titles.setdefault(t, i)
+    order = top3(a)
+    if len(order) > 3:
+        third, fourth = bugs[order[2] - 1], bugs[order[3] - 1]
+        if rank(third) == rank(fourth):
+            W(f"rank 3 is a tie: bug #{order[2]} and #{order[3]} have the same severity and ICE {ice(third)}; adjust one score")
     return err, warn
 
 
@@ -243,20 +367,43 @@ def validate_suite(s):
             E(f"{p} needs ids (e.g. [\"GTM-XXXX\"])")
         if c.get("type") == "robots_disallow" and not (c.get("agent") and (c.get("disallowed") or c.get("allowed"))):
             E(f"{p} needs agent and disallowed/allowed paths")
-        if c.get("type") == "redirect" and not (c.get("from") and c.get("to")):
+        if c.get("type") in ("redirect", "redirect_hop") and not (c.get("from") and c.get("to")):
             E(f"{p} needs from and to")
+        if c.get("type") == "consent" and not (c.get("banner") or c.get("default")):
+            E(f"{p} needs banner (selector) or default (expected gtag consent defaults)")
+        if c.get("type") == "consent" and c.get("ids") and not c.get("accept"):
+            E(f"{p} lists ids that load after consent but has no accept selector")
+        if c.get("type") == "form_event" and c.get("detail") not in (None, "formdata") and not isinstance(c.get("detail"), dict):
+            E(f"{p}.detail must be an object or \"formdata\"")
+        for j, k in enumerate(c.get("knownIssues") or []):
+            if not isinstance(k, dict) or not k.get("match"):
+                E(f"{p}.knownIssues[{j}] needs match (regex) and a reason")
+        for k in ("allow", "ignoreUrls"):
+            for rx in c.get(k) or []:
+                try:
+                    re.compile(rx)
+                except re.error:
+                    E(f"{p}.{k} '{rx}' is not a valid regex")
     if not s.get("checks"):
         E("suite.checks is empty")
+    if s.get("baseline") and not str(s["baseline"]).startswith("http"):
+        E("suite.baseline must be an http(s) URL")
+    for rx in s.get("block") or []:
+        try:
+            re.compile(rx)
+        except re.error:
+            E(f"suite.block '{rx}' is not a valid regex")
     if (s.get("delayMs") or 0) < 500:
         W("suite.delayMs below 500: many hosts block fast crawlers (429, captcha); keep 1000+")
     return err, warn
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = [x for x in sys.argv[1:] if x != "--top3"]
+    if len(args) != 1:
         print(__doc__)
         return 2
-    path = sys.argv[1]
+    path = args[0]
     with open(path, encoding="utf-8") as f:
         try:
             a = json.load(f)
@@ -268,6 +415,10 @@ def main():
         print("[ERROR]", e)
     for w in warn:
         print("[WARN] ", w)
+    if "--top3" in sys.argv and isinstance(a, dict):
+        for n in top3(a)[:3]:
+            b = a["bugs"][n - 1]
+            print(f"[TOP3] BUG-{n:02d} {b.get('sev')} ICE {ice(b)}: {b.get('t')}")
     print("OK" if not err else f"{len(err)} error(s)")
     return 1 if err else 0
 

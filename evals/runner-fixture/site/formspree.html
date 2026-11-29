@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Formspree</title>
+<script>window.dataLayer=[];
+document.addEventListener('formspree:success',e=>{
+  if(!(e.detail instanceof FormData))return;           // the page's real success branch
+  dataLayer.push({event:'generate_lead',topic:e.detail.get('topic')});
+  fetch('https://calendly.com/api/routing',{method:'POST',body:e.detail}).catch(()=>{}); // must be blocked
+});</script></head>
+<body><form id="lead" action="https://formspree.io/f/xyz" method="post"><input name="email" type="email" required><input name="topic"><button>Send</button></form></body></html>

@@ -6,11 +6,16 @@
 - `runner-fixture/` - a tiny local site and suite that exercise every runner check type, including ones that must fail:
 
 ```
-cd evals/runner-fixture/site && python3 -m http.server 8765 &
+cd evals/runner-fixture/site && python3 -m http.server 8765 &   # and 8766 for the baseline run
 cp -r ../../plugins/qa-audit/skills/qa-audit/assets/qa-tests /tmp/qt && cp ../qa-suite.json /tmp/qt/
-cd /tmp/qt && npm i && npx playwright install chromium && npx playwright test --retries=0
-# expected: F03, F06x, F11, F12, F15 fail; everything else passes
+cd /tmp/qt && npm i && npx playwright install chromium && npx playwright test
+# expected: every check titled "expected to FAIL" fails (F03, F06x, F11, F12, F15, F22x, F23x, F24, F26x, F27x, F28),
+# F23 ends as "warn" (known issue), everything else passes
+QA_ONLY=F01,F26,F27 QA_BASELINE_URL=http://127.0.0.1:8766 npx playwright test
+# expected summary: F01 and F26 pass on both; F27 differs (its `to` is absolute, so the baseline host fails)
 ```
+
+Node via nvm lazy-load functions: `unset -f node npx npm` and put `~/.nvm/versions/node/<v>/bin` on `PATH` first. Use Playwright's bundled browsers.
 
 Every report must also pass:
 

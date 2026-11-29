@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Analytics</title>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('config','G-TEST123');</script></head>
+<body><main>Analytics hit and a form backend call, both stopped by the runner.</main>
+<script>
+new Image().src='https://www.google-analytics.com/g/collect?v=2&tid=G-TEST123&en=page_view';
+fetch('https://region1.google-analytics.com/g/collect?v=2&tid=G-TEST123&en=scroll',{method:'POST',mode:'no-cors'}).catch(()=>{});
+fetch('https://formspree.io/f/xyz',{method:'POST',body:'warmup'}).catch(()=>{});
+</script></body></html>

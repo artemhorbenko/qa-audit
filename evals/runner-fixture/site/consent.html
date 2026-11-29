@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Consent</title>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}
+gtag('consent','default',{analytics_storage:'denied',ad_storage:'denied'});
+function load(){const s=document.createElement('script');s.textContent="window.__tag='G-CONS1'";document.head.appendChild(s)}
+function choose(v){localStorage.setItem('cmp',v);document.getElementById('banner').remove();if(v==='yes'){gtag('consent','update',{analytics_storage:'granted'});load()}}
+</script></head>
+<body><main>Consent page</main>
+<div id="banner">We use cookies <button id="no" onclick="choose('no')">Reject</button> <button id="yes" onclick="choose('yes')">Accept</button></div>
+<script>if(localStorage.getItem('cmp')){document.getElementById('banner').remove();if(localStorage.getItem('cmp')==='yes')load()}</script>
+</body></html>

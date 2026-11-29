@@ -8,13 +8,16 @@ npx playwright install chromium
 npx playwright test                 # all checks, Chromium
 BROWSERS=all npx playwright test    # plus Firefox and WebKit (Safari engine)
 QA_ONLY=T03,T04 npx playwright test # only some checks
+QA_BASE_URL=https://staging.example.com npx playwright test   # another host
+QA_BASELINE_URL=https://www.example.com npx playwright test   # candidate vs baseline, side by side
+npx playwright test --repeat-each=3 # find flaky checks (retries are off on purpose)
 npx playwright show-report qa-report
 ```
 
-Run it after every deploy. A failing check names what broke; screenshots and traces of failures are in `test-results/`.
+Run it after every deploy. A failing check names what broke; screenshots and traces of failures are in `test-results/`. The summary at the end (also `qa-results.json`) shows pass / warn / fail / nc / flaky per check; `warn` = a failure listed in the check's `knownIssues`.
 
-**Safety.** The tests never submit forms, payments or messages. Form checks read the fields and fire a synthetic "sent" event in the browser to see whether analytics reacts; nothing reaches the server.
+**Safety.** The tests never submit forms, payments or messages. Form checks read the fields and fire a synthetic "sent" event in the browser to see whether analytics reacts. Analytics hits are answered locally (204); form backends, schedulers and error reporters are aborted (`block` in `qa-suite.json` adds more). Any other POST the page sends is listed under the test as `sent`.
 
 **Politeness.** Requests go one at a time with `delayMs` between them (default 1500 ms). If the host answers 429/503 or shows a captcha, the check is skipped as "not checked" instead of failing; raise `delayMs` or allowlist the runner's IP. Never solve captchas automatically.
 
-**Check types** (`type` in `qa-suite.json`): `status`, `redirect`, `ga4_tag`, `click_event`, `form_event`, `form_fields`, `text`, `no_text`, `ui_language`, `console_clean`, `no_h_scroll`, `page_links`, `sitemap`, `axe`, `meta`. Add `"skip": true` to park a check.
+**Check types** (`type` in `qa-suite.json`): `status`, `redirect`, `redirect_hop`, `ga4_tag`, `tag_present`, `click_event`, `form_event`, `form_fields`, `consent`, `error_report`, `text`, `no_text`, `ui_language`, `console_clean`, `no_h_scroll`, `page_links`, `sitemap`, `hreflang`, `robots_disallow`, `axe`, `meta`. Add `"skip": true` to park a check.

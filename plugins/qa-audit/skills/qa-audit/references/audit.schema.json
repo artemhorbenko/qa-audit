@@ -146,7 +146,7 @@
      },
      "src": {
       "type": "string",
-      "description": "Source name; required for literal numbers."
+      "description": "Source id or name; required for literal numbers."
      }
     }
    }
@@ -380,6 +380,14 @@
         }
        }
       ]
+     },
+     "key": {
+      "type": "string",
+      "description": "Stable slug carried between runs (diff_audit.py matches on it)."
+     },
+     "verified": {
+      "type": "boolean",
+      "description": "Set by the fact-check: false = listed under 'verify first' in the hand-off."
      }
     }
    }
@@ -486,6 +494,13 @@
      },
      "codeLang": {
       "type": "string"
+     },
+     "depends": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Task ids this fix waits for (\"BUG-02\")."
      }
     }
    }
@@ -582,7 +597,20 @@
        "pass",
        "fail",
        "new",
-       "nc"
+       "nc",
+       "flaky",
+       "warn"
+      ]
+     },
+     "skipReason": {
+      "type": "string",
+      "enum": [
+       "rate_limited",
+       "captcha",
+       "needs_login",
+       "would_submit",
+       "engine_missing",
+       "viewport_unavailable"
       ]
      }
     }
@@ -645,11 +673,66 @@
          "axe",
          "meta",
          "tag_present",
-         "robots_disallow"
+         "robots_disallow",
+         "consent",
+         "error_report",
+         "hreflang",
+         "redirect_hop"
         ]
+       },
+       "knownIssues": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "match"
+         ],
+         "properties": {
+          "match": {
+           "type": "string"
+          },
+          "reason": {
+           "type": "string"
+          }
+         }
+        }
        }
       }
      }
+    },
+    "baseline": {
+     "type": "string",
+     "description": "Second host: every check also runs there (candidate vs baseline)."
+    },
+    "userAgent": {
+     "type": "string"
+    },
+    "waitS": {
+     "type": "number"
+    },
+    "block": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Regexes of hosts to abort (added to the default form/scheduler/error-reporter list)."
+    },
+    "blockDefaults": {
+     "type": "boolean"
+    },
+    "dismiss": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     ],
+     "description": "Selectors clicked when visible after load (consent banners)."
     }
    }
   },
@@ -698,6 +781,31 @@
        "demo",
        "no"
       ]
+     },
+     "id": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string",
+      "description": "YYYY-MM-DD"
+     },
+     "period": {
+      "type": "string",
+      "description": "2026-08-28..2026-11-27"
+     },
+     "via": {
+      "type": "string",
+      "enum": [
+       "opened",
+       "api",
+       "export",
+       "snippet",
+       "snapshot",
+       "lab"
+      ]
      }
     }
    }
@@ -716,6 +824,12 @@
      },
      "d": {
       "type": "string"
+     },
+     "aliases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
      }
     }
    }
@@ -726,6 +840,128 @@
     "type": "string"
    },
    "description": "Detected platform, plugins, analytics; hand-off only."
+  },
+  "skill": {
+   "type": "string",
+   "description": "Optional: the plugin that wrote this file (\"qa-audit\"). Lets the validation hook stay silent for other skills' files."
+  },
+  "launch": {
+   "type": "object",
+   "description": "Launch-readiness mode: candidate host vs the live baseline.",
+   "required": [
+    "candidate",
+    "ready"
+   ],
+   "properties": {
+    "candidate": {
+     "type": "string"
+    },
+    "baseline": {
+     "type": "string"
+    },
+    "ready": {
+     "type": "boolean"
+    },
+    "blockers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "prev": {
+   "type": "array",
+   "description": "Findings of the previous audit and their state now.",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "t",
+     "st"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "t": {
+      "type": "string"
+     },
+     "st": {
+      "type": "string",
+      "enum": [
+       "fixed",
+       "partial",
+       "open",
+       "new",
+       "na",
+       "decided"
+      ]
+     },
+     "note": {
+      "type": "string"
+     },
+     "src": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "decisions": {
+   "type": "array",
+   "description": "Owner decisions: do not re-propose.",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "what"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "what": {
+      "type": "string"
+     },
+     "cost": {
+      "type": "string"
+     },
+     "src": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "attachments": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "name",
+     "path"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "rows": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "note": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "next_audit": {
+   "type": "string",
+   "description": "YYYY-MM-DD: re-run on this date."
   }
  }
 }

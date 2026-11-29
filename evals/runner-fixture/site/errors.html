@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Errors</title>
+<script>// a tiny stand-in for an error SDK: reports same-origin script errors only
+addEventListener('error',e=>{try{if(e.filename&&new URL(e.filename).origin===location.origin)
+fetch('https://o1.ingest.sentry.io/api/1/envelope/',{method:'POST',body:String(e.message)}).catch(()=>{})}catch(x){}});
+console.error('vendor widget noise: PAT 401');</script></head>
+<body><main>Errors page</main></body></html>
