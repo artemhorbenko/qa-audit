@@ -1,0 +1,5 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Popup child</title>
+<script>
+const tell = e => { try { window.opener.dataLayer.push({event: e}); } catch (x) { /* no opener */ } };
+fetch('/api/popup-lead', {method: 'POST', body: 'qa'}).then(() => tell('popup_write_leaked'), () => tell('popup_write_blocked'));
+</script></head><body>Popup</body></html>

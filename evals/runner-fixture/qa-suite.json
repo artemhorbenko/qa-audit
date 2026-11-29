@@ -41,5 +41,10 @@
 {"id": "F34", "type": "click_event", "url": "/write.html", "selector": "#lead", "event": "write_blocked", "title": "same-origin POST aborted by default"},
 {"id": "F35", "type": "click_event", "url": "/write.html", "selector": "#ok", "event": "write_sent", "title": "POST on suite.allowWrite goes through"},
 {"id": "F36", "type": "error_report", "url": "/errors-custom.html", "endpoint": "qa-tracker\\.test/report", "title": "custom GET endpoint routed and aborted"},
-{"id": "F37", "type": "no_h_scroll", "url": "/late.html", "viewports": ["phone"], "title": "expected to FAIL (page widens 700 ms after load)"}
+{"id": "F37", "type": "no_h_scroll", "url": "/late.html", "viewports": ["phone"], "title": "expected to FAIL (page widens 700 ms after load)"},
+{"id": "F38", "type": "click_event", "url": "/popup.html", "selector": "#open", "event": "popup_write_blocked", "title": "a popup's POST is routed and aborted (context route)"},
+{"id": "F39", "type": "tag_present", "url": "/comments.html", "ids": ["GTM-LIVE1"], "title": "id in live code counts"},
+{"id": "F39x", "type": "tag_present", "url": "/comments.html", "ids": ["GTM-CMT1"], "timeoutS": 30, "title": "expected to FAIL (id only in a JS comment)"},
+{"id": "F39y", "type": "tag_present", "url": "/comments.html", "ids": ["GTM-REAL"], "timeoutS": 30, "title": "expected to FAIL (GTM-REAL is only a prefix of GTM-REAL-2)"},
+{"id": "F40", "type": "no_h_scroll", "url": "/late2.html", "viewports": ["phone"], "title": "expected to FAIL (page widens 1.7 s after load, after two equal readings)"}
 ]}

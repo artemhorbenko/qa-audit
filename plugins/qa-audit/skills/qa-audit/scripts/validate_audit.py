@@ -13,6 +13,8 @@ import datetime
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -387,12 +389,12 @@ def validate_core(a):
         if isinstance(ln, dict) and st:
             # launch mode: the suite runs on the candidate and compares with the live site
             if isinstance(ln.get("candidate"), str) and host(st.get("baseURL")) != host(ln["candidate"]):
-                W(f"suite.baseURL ({st.get('baseURL')}) is not launch.candidate ({ln['candidate']}): in launch mode the tests run on the candidate")
+                E(f"suite.baseURL ({st.get('baseURL')}) is not launch.candidate ({ln['candidate']}): in launch mode the tests run on the candidate")
             if isinstance(ln.get("baseline"), str):
                 if not st.get("baseline"):
                     W(f"launch.baseline is set but suite.baseline is not: add \"baseline\": \"{ln['baseline']}\" so every check also runs on the live site")
                 elif host(st.get("baseline")) != host(ln["baseline"]):
-                    W(f"suite.baseline ({st.get('baseline')}) is not launch.baseline ({ln['baseline']})")
+                    E(f"suite.baseline ({st.get('baseline')}) is not launch.baseline ({ln['baseline']})")
     for i, p in objs(a, "prev", E):
         if not p.get("id") or not p.get("t"):
             E(f"prev[{i}] needs id and t")
@@ -504,6 +506,7 @@ def validate_suite(s):
 
 
 def _suite(s, E, W):
+    rx = []  # (name, source, flags): every regex the JS runner will compile
     if not str(s.get("baseURL", "")).startswith("http"):
         E("suite.baseURL must be an http(s) URL")
     ids = set()
@@ -539,17 +542,27 @@ def _suite(s, E, W):
             if not isinstance(k, dict) or not k.get("match"):
                 E(f"{p}.knownIssues[{j}] needs match (regex) and a reason")
             else:
-                regexes(E, f"{p}.knownIssues[{j}].match", [k["match"]])
-        for k in ("allow", "ignoreUrls"):
-            regexes(E, f"{p}.{k}", c.get(k))
+                regexes(E, f"{p}.knownIssues[{j}].match", [k["match"]], rx, "i")
+        regexes(E, f"{p}.allow", c.get("allow"), rx)
+        substrings(E, f"{p}.ignoreUrls", c.get("ignoreUrls"))
         if c.get("endpoint") is not None:
-            regexes(E, f"{p}.endpoint", [c["endpoint"]])
+            regexes(E, f"{p}.endpoint", [c["endpoint"]], rx)
+        if c.get("type") in ("text", "no_text") and c.get("pattern") not in (None, ""):
+            fl = c.get("flags")
+            if fl is not None and not (isinstance(fl, str) and re.fullmatch(r"[dgimsuvy]*", fl)):
+                E(f"{p}.flags must be JavaScript regex flags (e.g. \"i\" or \"\")")
+                fl = ""
+            regexes(E, f"{p}.pattern", [c["pattern"]], rx, "i" if fl is None else fl)
+        if c.get("type") == "ui_language" and c.get("forbid") not in (None, ""):
+            regexes(E, f"{p}.forbid", [c["forbid"]], rx)
     if not s.get("checks"):
         E("suite.checks is empty")
     if s.get("baseline") and not str(s["baseline"]).startswith("http"):
         E("suite.baseline must be an http(s) URL")
-    for k in ("block", "allowWrite", "ignoreUrls"):
-        regexes(E, f"suite.{k}", s.get(k))
+    for k in ("block", "allowWrite"):
+        regexes(E, f"suite.{k}", s.get(k), rx)
+    substrings(E, "suite.ignoreUrls", s.get("ignoreUrls"))
+    js_regexes(E, rx)
     d = s.get("delayMs")
     if d is not None and (not isinstance(d, (int, float)) or isinstance(d, bool)):
         E("suite.delayMs must be a number (milliseconds)")
@@ -557,21 +570,72 @@ def _suite(s, E, W):
         W("suite.delayMs below 500: many hosts block fast crawlers (429, captcha); keep 1000+")
 
 
-def regexes(E, name, v):
-    """Each item must be a string that compiles as a regex (JS and Python agree on the common subset)."""
+def regexes(E, name, v, out, flags=""):
+    """Each item must be a string; it is queued for js_regexes (the runner compiles it in JavaScript)."""
     if v is None:
         return
     if not isinstance(v, list):
         E(f"{name} must be a list of regexes")
         return
-    for rx in v:
-        if not isinstance(rx, str):
-            E(f"{name} item {rx!r} must be a string")
+    for x in v:
+        if not isinstance(x, str):
+            E(f"{name} item {x!r} must be a string")
             continue
+        out.append((name, x, flags))
+
+
+def substrings(E, name, v):
+    """ignoreUrls: plain substrings (the runner tests url.includes(item), not a regex)."""
+    if v is None:
+        return
+    if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+        E(f"{name} must be a list of non-empty strings (URL substrings)")
+
+
+# Python-only regex syntax that JavaScript rejects or reads differently.
+PY_ONLY = [(re.compile(r"\(\?P[<=>]"), "named group (?P<...>): JavaScript uses (?<name>...)"),
+           (re.compile(r"\(\?[aiLmsux]+\)"), "inline flags like (?i): JavaScript has none; use the check's flags field"),
+           (re.compile(r"\(\?#"), "(?#comment)"),
+           (re.compile(r"(?<!\\)[+*?}]\+"), "possessive quantifier (++, *+, ?+, }+)"),
+           (re.compile(r"(?<!\\)\\[AZz]"), "\\A / \\Z anchors: use ^ and $")]
+JS_CHECK = ("let a='';process.stdin.on('data',d=>a+=d).on('end',()=>process.stdout.write(JSON.stringify("
+            "JSON.parse(a).map(([s,f])=>{try{new RegExp(s,f);return null}catch(e){return String(e.message)}}))))")
+
+
+def js_regexes(E, items):
+    """The runner compiles these with new RegExp() in Node. Python-only syntax is rejected
+    always (JavaScript either refuses it or, like \\A, silently reads it as a letter); the rest
+    is compiled by Node when it is installed, else by Python."""
+    if not items:
+        return
+    left = []
+    for name, src, flags in items:
+        bad = next((why for pat, why in PY_ONLY if pat.search(src)), None)
+        if bad:
+            E(f"{name} '{src}' uses Python-only regex syntax: {bad}")
+        else:
+            left.append((name, src, flags))
+    if not left:
+        return
+    node = shutil.which("node")
+    res = None
+    if node:
         try:
-            re.compile(rx)
+            r = subprocess.run([node, "-e", JS_CHECK], input=json.dumps([[s, f] for _, s, f in left]),
+                               capture_output=True, text=True, timeout=20)
+            res = json.loads(r.stdout) if r.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            res = None
+    if isinstance(res, list) and len(res) == len(left):
+        for (name, src, _), msg in zip(left, res):
+            if msg:
+                E(f"{name} '{src}' is not a valid JavaScript regex ({msg})")
+        return
+    for name, src, _ in left:
+        try:
+            re.compile(src)
         except re.error:
-            E(f"{name} '{rx}' is not a valid regex")
+            E(f"{name} '{src}' is not a valid regex")
 
 
 def main():
