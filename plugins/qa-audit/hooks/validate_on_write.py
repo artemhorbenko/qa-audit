@@ -9,7 +9,8 @@ file. Never blocks and never fails: it always exits 0, whatever goes wrong.
 The same file ships in every plugin of the audit family. When several of them are
 installed, each hook fires on the same write, so a hook stays silent when the audit.json
 clearly belongs to another skill of the family (top-level "skill" naming one of FAMILY,
-or the schema's own keys). An unrecognized "skill" value is validated here, with a warning.
+or the schema's own keys). An unrecognized "skill" value falls back to the schema keys: the
+plugin whose schema matches validates (with a one-line warning), every other one stays silent.
 Standard library only.
 """
 import glob
@@ -51,8 +52,9 @@ def plugin_name(root):
 
 
 def owner_of(path):
-    """(owner, unknown_skill): which family skill wrote this audit.json (None when it cannot
-    tell), and the top-level "skill" value when it is not a family name."""
+    """(owner, unknown_skill): which family skill this audit.json belongs to (None when it cannot
+    tell), and the top-level "skill" value when it is not a family name. With an unknown value
+    the owner comes from the schema signature ("?unknown" when none matches: nobody validates)."""
     try:
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
@@ -63,12 +65,13 @@ def owner_of(path):
     skill = a.get("skill")
     if isinstance(skill, str) and skill.strip() in FAMILY:
         return skill.strip(), None
-    if skill not in (None, ""):
-        return None, str(skill)  # unknown value: validate here rather than stay silent
+    unknown = str(skill) if skill not in (None, "") else None
     for name, test in SIGNATURES:
         if test(a):
-            return name, None
-    return None, None
+            return name, unknown
+    # No signature: a skill-less file is validated by every plugin (better twice than never);
+    # an unknown skill value with no matching schema belongs to none of us.
+    return ("?unknown", unknown) if unknown else (None, None)
 
 
 def main():
@@ -88,10 +91,10 @@ def main():
     root = plugin_root()
     me = plugin_name(root)
     owner, unknown = owner_of(path)
-    if me and owner and owner != me:
+    if owner and owner != me and (me or unknown):
         return
     note = (f"\n[WARN] audit.json has \"skill\": \"{unknown[:60]}\", which is not a skill of this family "
-            f"({', '.join(FAMILY)}); validated with the {me or 'plugin'} validator.") if unknown else ""
+            f"({', '.join(FAMILY)}); its keys match {me}, so it was validated here.") if unknown else ""
     validators = sorted(glob.glob(os.path.join(root, "skills", "*", "scripts", "validate_audit.py")))
     if not validators:
         say(f"{me or 'audit'} hook: no skills/*/scripts/validate_audit.py under {root}; run the validator by hand.")

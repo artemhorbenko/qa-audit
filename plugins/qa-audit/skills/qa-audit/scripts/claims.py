@@ -3,8 +3,8 @@
 
 Usage:
   python claims.py audit.json [--out claims.md]   write the checklist (stdout without --out)
-  python claims.py --check claims.md              read it back; exit 1 if a top-3 claim is
-                                                  unresolved or rejected
+  python claims.py --check claims.md [--legacy]   read it back; exit 1 if a top-3 claim is
+                                                  unresolved, rejected or has no source cited
 
 A claim is any text field that contains a digit or a quotation (flagged "has: digits, quote"),
 every populated teardown cell text (criteria[].cells[*].t), win/lose `d` and evidence line
@@ -17,8 +17,10 @@ for the fact-checker to set:
 Set `status:` to confirmed, rejected or unresolved (a short note may follow, e.g.
 "status: rejected (page says 11, not 12)"); the box is cosmetic, only the status counts.
 The file starts with a `<!-- claims-top3: [...] -->` comment listing the top-3 paths: --check
-fails unless every one of them is present, parseable and confirmed. Top-3 = the three
-highest-ICE ops/bugs (ties keep file order), with their `detail` and `plans` entries.
+fails unless every one of them is present, parseable, confirmed and cites a source (a top-3
+line showing "no source cited" fails even when marked confirmed). A checklist without the header
+fails too, unless --legacy is given (old checklists: only lines tagged [top-3] are gated). Top-3 = the three
+first ops/bugs in the skill's report order (see rank_order), with their `detail` and `plans` entries.
 Standard library only.
 """
 import argparse
@@ -42,13 +44,21 @@ TOKEN = re.compile(r"^\{\w+\}")
 # Always claims, with or without digits/quotes: teardown cell texts, win/lose descriptions, evidence lines.
 ALWAYS = re.compile(r"^(criteria\[\d+\]\.cells\.[^.\[]+\.t|(win|lose)\[\d+\]\.d"
                     r"|detail\.[^.\[]+\.(evidence|evid)\[\d+\]\.t)$")
-LINE = re.compile(r"^- \[( |x|X)\] `([^`]+)`(\s+\[top-3\])?\s+·\s+(.*?)\s+·\s+status:\s*([A-Za-z-]+)(.*)$")
+# Greedy (.*): the status is the LAST "· status:" on the line, never one inside the claim text.
+LINE = re.compile(r"^- \[( |x|X)\] `([^`]+)`(\s+\[top-3\])?\s+·\s+(.*)\s+·\s+status:\s*([A-Za-z-]+)(.*)$")
 ITEM = re.compile(r"^\s*- \[[^\]]*\]")  # anything that looks like a checklist line
+NO_SOURCE = "no source cited"
 HEADER = re.compile(r"^<!--\s*claims-top3:\s*(\[.*\])\s*-->\s*$")
 
 
 # --- shared ranking (identical in claims.py and diff_audit.py; tests check they match) ---
 SEV_ORDER = ("blocker", "critical", "major", "minor", "trivial")
+# The report order each skill's build_handoff uses (keep in sync with them):
+#   qa-audit  bugs: severity (blocker..trivial), then ICE, then file order
+#   ux-review ops:  ICE desc, then numeric sev desc, then file order
+#   ui-review and every other skill: ICE desc, then file order
+RANK_RULES = {"qa-audit": "sev", "ux-review": "ice_sev", "ui-review": "ice", "seo-audit": "ice",
+              "product-lens-audit": "ice", "competitor-teardown": "ice"}
 
 
 def ice(o):
@@ -58,30 +68,45 @@ def ice(o):
         return 0
 
 
-def rank_order(items):
-    """Indices of `items` in report order, the way each skill's build_handoff ranks them.
+def _sev_name(x):
+    s = x.get("sev")
+    return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
 
-    String `sev` (qa-audit bugs): severity (blocker > critical > major > minor > trivial), then ICE, then file order.
-    Numeric `sev` (ux-review / ui-review ops): ICE, then severity (higher first), then file order.
-    Otherwise: ICE, then file order.
-    """
+
+def _sev_num(x):
+    s = x.get("sev")
+    return s if isinstance(s, (int, float)) and not isinstance(s, bool) else None
+
+
+def rank_rule(audit, items):
+    """'sev' | 'ice_sev' | 'ice'. The explicit top-level `skill` field wins; else the schema signature
+    (bugs -> qa; numeric sev + tasks -> ux; numeric sev + shots -> ui); else ICE only."""
+    a = audit if isinstance(audit, dict) else {}
+    skill = a.get("skill")
+    if isinstance(skill, str) and skill.strip() in RANK_RULES:
+        return RANK_RULES[skill.strip()]
+    if "bugs" in a or (not a and any(_sev_name(x) for x in items)):
+        return "sev"
+    if any(_sev_num(x) is not None for x in items) and "tasks" in a and "shots" not in a:
+        return "ice_sev"
+    return "ice"
+
+
+def rank_order(items, audit=None):
+    """Indices of `items` (an audit's ops[] or bugs[]) in the skill's report order; see RANK_RULES.
+    Pass the whole audit.json as `audit` so the rule follows its `skill` field or schema."""
     items = [x if isinstance(x, dict) else {} for x in items or []]
-
-    def sev_name(x):
-        s = x.get("sev")
-        return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
-
-    def sev_num(x):
-        s = x.get("sev")
-        return s if isinstance(s, (int, float)) and not isinstance(s, bool) else 0
-
-    if any(sev_name(x) for x in items):
+    rule = rank_rule(audit, items)
+    if rule == "sev":
         def key(i):
-            n = sev_name(items[i])
+            n = _sev_name(items[i])
             return (SEV_ORDER.index(n) if n else len(SEV_ORDER), -ice(items[i]), i)
+    elif rule == "ice_sev":
+        def key(i):
+            return (-ice(items[i]), -(_sev_num(items[i]) or 0), i)
     else:
         def key(i):
-            return (-ice(items[i]), -sev_num(items[i]), i)
+            return (-ice(items[i]), i)
     return sorted(range(len(items)), key=key)
 # --- end shared ranking ---
 
@@ -90,7 +115,7 @@ def top3_prefixes(a):
     for name in ("ops", "bugs"):
         items = a.get(name)
         if isinstance(items, list) and items:
-            order = rank_order(items)[:3]
+            order = rank_order(items, a)[:3]
             pre = []
             for i in order:
                 pre += [f"{name}[{i}]", f"detail.{i + 1}", f"plans.{i + 1}"]
@@ -124,11 +149,13 @@ def cite(stack, idx):
                 return idx.get(v, v)
             if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
                 return "; ".join(idx.get(x, x) for x in v)
-    return "no source cited"
+    return NO_SOURCE
 
 
 def clean(s, n=220):
-    s = " ".join(str(s).split()).replace("`", "'")
+    # "·" separates the fields of a checklist line: a claim may not contain one (or a newline),
+    # or its text could fake a "· status: confirmed" field.
+    s = " ".join(str(s).replace("·", " - ").split()).replace("`", "'")
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -184,9 +211,9 @@ def write(a, out_path):
              "or unresolved, citing the cached source. Unresolved or rejected claims cannot stay in the top 3: "
              "fix or drop them in audit.json, rebuild, and re-run this script.", "",
              "## Top 3", ""]
-    lines += [f"- [ ] `{p}` [top-3] · {c} · {s} · status: unresolved" for p, c, s in top] or ["(none)"]
+    lines += [f"- [ ] `{p}` [top-3] · {c} · {clean(s)} · status: unresolved" for p, c, s in top] or ["(none)"]
     lines += ["", "## Everything else", ""]
-    lines += [f"- [ ] `{p}` · {c} · {s} · status: unresolved" for p, c, s in rest] or ["(none)"]
+    lines += [f"- [ ] `{p}` · {c} · {clean(s)} · status: unresolved" for p, c, s in rest] or ["(none)"]
     text = "\n".join(lines) + "\n"
     if out_path:
         with open(out_path, "w", encoding="utf-8") as f:
@@ -197,7 +224,7 @@ def write(a, out_path):
     return 0
 
 
-def check(path):
+def check(path, legacy=False):
     counts = {s: 0 for s in STATUSES}
     top = {s: 0 for s in STATUSES}
     bad, expected, seen, unparsed = [], None, {}, 0
@@ -233,13 +260,18 @@ def check(path):
             seen[p] = st
             if st != "confirmed":
                 bad.append(f"top-3 claim {st}: `{p}` · {m.group(4)}")
+            elif m.group(4).endswith(NO_SOURCE):
+                bad.append(f"top-3 claim has no source cited (add `src` in audit.json): `{p}` · {m.group(4)}")
     total = sum(counts.values())
     if not total and not expected:
         print(f"[ERROR] no checklist lines found in {path}")
         return 1
     if expected is None:
-        print("[WARN] no `<!-- claims-top3: [...] -->` header (old checklist?): only lines tagged [top-3] are gated; "
-              "re-run claims.py audit.json --out to get it")
+        if not legacy:
+            print("[ERROR] no `<!-- claims-top3: [...] -->` header: re-run claims.py audit.json --out to get it "
+                  "(or pass --legacy for an old checklist: only lines tagged [top-3] are gated)")
+            return 1
+        print("[WARN] --legacy: no `<!-- claims-top3: [...] -->` header, only lines tagged [top-3] are gated")
     else:
         for p in expected:
             if p not in seen:
@@ -262,9 +294,11 @@ def main(argv=None):
     ap.add_argument("audit", nargs="?", help="audit.json to extract claims from")
     ap.add_argument("--out", help="write the checklist here (default: stdout)")
     ap.add_argument("--check", metavar="CLAIMS_MD", help="read a marked checklist and gate the top 3")
+    ap.add_argument("--legacy", action="store_true",
+                    help="with --check: accept a checklist without the claims-top3 header (gate [top-3] tags only)")
     a = ap.parse_args(argv)
     if a.check:
-        return check(a.check)
+        return check(a.check, a.legacy)
     if not a.audit:
         ap.error("give audit.json, or --check claims.md")
     try:

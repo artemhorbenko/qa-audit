@@ -7,7 +7,8 @@ Works for every skill's schema (fields that are missing are skipped):
   - KPI values (kpis[], matched by key or label), leaks/funnel values, checks status/value
   - lens / area scores (lenses[], areas[]: s, pass/fail/warn)
   - ranked items (ops[] or bugs[]): added, removed, moved in report rank (the skills' order:
-    qa bugs by severity then ICE; ux/ui ops by ICE then numeric sev; others by ICE; ties keep file order)
+    qa bugs by severity then ICE; ux ops by ICE then numeric sev; ui and others by ICE;
+    ties keep file order; the `skill` field picks the rule, else the schema)
     (matched by `key` when both sides have one, else by `id`, else by title similarity)
   - teardown cells (criteria[].cells[product].v / .t), criteria and products added/removed
   - a ready-to-paste `prev` array for the new audit.json (st: open/new/fixed — check each one;
@@ -33,6 +34,12 @@ def norm(s):
 
 # --- shared ranking (identical in claims.py and diff_audit.py; tests check they match) ---
 SEV_ORDER = ("blocker", "critical", "major", "minor", "trivial")
+# The report order each skill's build_handoff uses (keep in sync with them):
+#   qa-audit  bugs: severity (blocker..trivial), then ICE, then file order
+#   ux-review ops:  ICE desc, then numeric sev desc, then file order
+#   ui-review and every other skill: ICE desc, then file order
+RANK_RULES = {"qa-audit": "sev", "ux-review": "ice_sev", "ui-review": "ice", "seo-audit": "ice",
+              "product-lens-audit": "ice", "competitor-teardown": "ice"}
 
 
 def ice(o):
@@ -42,37 +49,52 @@ def ice(o):
         return 0
 
 
-def rank_order(items):
-    """Indices of `items` in report order, the way each skill's build_handoff ranks them.
+def _sev_name(x):
+    s = x.get("sev")
+    return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
 
-    String `sev` (qa-audit bugs): severity (blocker > critical > major > minor > trivial), then ICE, then file order.
-    Numeric `sev` (ux-review / ui-review ops): ICE, then severity (higher first), then file order.
-    Otherwise: ICE, then file order.
-    """
+
+def _sev_num(x):
+    s = x.get("sev")
+    return s if isinstance(s, (int, float)) and not isinstance(s, bool) else None
+
+
+def rank_rule(audit, items):
+    """'sev' | 'ice_sev' | 'ice'. The explicit top-level `skill` field wins; else the schema signature
+    (bugs -> qa; numeric sev + tasks -> ux; numeric sev + shots -> ui); else ICE only."""
+    a = audit if isinstance(audit, dict) else {}
+    skill = a.get("skill")
+    if isinstance(skill, str) and skill.strip() in RANK_RULES:
+        return RANK_RULES[skill.strip()]
+    if "bugs" in a or (not a and any(_sev_name(x) for x in items)):
+        return "sev"
+    if any(_sev_num(x) is not None for x in items) and "tasks" in a and "shots" not in a:
+        return "ice_sev"
+    return "ice"
+
+
+def rank_order(items, audit=None):
+    """Indices of `items` (an audit's ops[] or bugs[]) in the skill's report order; see RANK_RULES.
+    Pass the whole audit.json as `audit` so the rule follows its `skill` field or schema."""
     items = [x if isinstance(x, dict) else {} for x in items or []]
-
-    def sev_name(x):
-        s = x.get("sev")
-        return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
-
-    def sev_num(x):
-        s = x.get("sev")
-        return s if isinstance(s, (int, float)) and not isinstance(s, bool) else 0
-
-    if any(sev_name(x) for x in items):
+    rule = rank_rule(audit, items)
+    if rule == "sev":
         def key(i):
-            n = sev_name(items[i])
+            n = _sev_name(items[i])
             return (SEV_ORDER.index(n) if n else len(SEV_ORDER), -ice(items[i]), i)
+    elif rule == "ice_sev":
+        def key(i):
+            return (-ice(items[i]), -(_sev_num(items[i]) or 0), i)
     else:
         def key(i):
-            return (-ice(items[i]), -sev_num(items[i]), i)
+            return (-ice(items[i]), i)
     return sorted(range(len(items)), key=key)
 # --- end shared ranking ---
 
 
-def ranked(items):
+def ranked(items, audit=None):
     """{index: rank (1-based)} in the skill's report order (see rank_order)."""
-    return {i: r + 1 for r, i in enumerate(rank_order(items))}
+    return {i: r + 1 for r, i in enumerate(rank_order(items, audit))}
 
 
 def item_list(a):
@@ -266,7 +288,7 @@ def diff(old, new, old_name="old", new_name="new"):
     name = name or name2
     prev, positional = [], []
     if oi or ni:
-        orank, nrank = ranked(oi), ranked(ni)
+        orank, nrank = ranked(oi, old), ranked(ni, new)
         pairs, gone, fresh = match(oi, ni)
         md += [f"## Ranked items ({name})", "",
                f"{len(pairs)} carried over, {len(fresh)} new, {len(gone)} gone.", ""]

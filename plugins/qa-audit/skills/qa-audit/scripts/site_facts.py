@@ -30,7 +30,6 @@ The script never solves captchas, never sends forms and never takes credentials.
 Exit codes: 0 done, 1 bad input or every request failed, 3 stopped at a bot wall.
 """
 import argparse
-import gzip
 import json
 import os
 import re
@@ -64,18 +63,29 @@ NET_ERRORS = (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionErr
 
 # What stops a crawl (never solve, never retry faster):
 #  - HTTP 429;
-#  - provider challenge markup anywhere (Cloudflare cf_chl / Turnstile challenge page, DDoS-Guard);
-#  - provider challenge titles ("Just a moment", "Attention required", "verify you are human" …);
+#  - specific challenge markup, on any status and any page size: Cloudflare `window._cf_chl_opt`,
+#    `cf_chl_` inside a <script>/<form> tag's attributes, the challenge orchestrator under
+#    /cdn-cgi/challenge-platform/ (h/…, orchestrate/…; NOT scripts/jsd/, which Cloudflare injects
+#    into normal pages), the DDoS-Guard JS-challenge / check paths;
+#  - generic provider names (`ddos-guard`, `cf-chl-`, a bare `cf_chl_`, `challenge-platform`) and
+#    provider challenge titles ("Just a moment", "Attention required" …) only on 403/429/503 or a
+#    thin page (< GENERIC_THIN visible chars): an article about DDoS-Guard is not a wall;
 #  - generic titles ("access denied", "security check", "captcha" …) or body markers only on
 #    403/429/503 or a near-empty page. On a 200 page with a real body they are a warning, because
 #    normal pages say "access denied" in an article or embed reCAPTCHA/Turnstile widgets in forms.
-PROVIDER_MARKUP = ("cf_chl_", "cf-chl-", "window._cf_chl_opt", "ddos-guard")
+PROVIDER_SPECIFIC = re.compile(
+    r"window\._cf_chl_opt"
+    r"|<(?:script|form)\b[^>]*cf_chl_"
+    r"|/cdn-cgi/challenge-platform/(?:h/|orchestrate/)"
+    r"|/\.well-known/ddos-guard/(?:js-challenge|check)", re.I)
+PROVIDER_GENERIC = ("cf_chl_", "cf-chl-", "ddos-guard", "challenge-platform")  # last: no warning (jsd)
+GENERIC_THIN = 1500  # visible characters below which a generic provider name counts as a wall
 TITLE_STRONG = ("just a moment", "attention required", "verify you are human", "are you a robot",
                 "ddos-guard", "bot verification", "one more step")
 TITLE_MARKERS = ("captcha", "security check", "access denied", "перевірка безпеки", "проверка безопасности")
 WALL_STATUS = (403, 429, 503)
 SUBSTANTIAL = 2000  # visible characters: a real page, not a challenge stub
-BODY_STRONG = ("challenge-platform", "/cdn-cgi/challenge", "перевірка безпеки",
+BODY_STRONG = ("/cdn-cgi/challenge", "перевірка безпеки",
                "проверка безопасности", "verify you are human", "security check")
 BODY_WEAK = ("captcha", "cf-turnstile", "g-recaptcha", "h-captcha")
 
@@ -121,17 +131,30 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+MAX_INFLATED = MAX_BYTES * 4  # decompressed size cap: a gzip bomb is an error, not 1 GB of RAM
+
+
+def _inflate(raw, wbits):
+    """Decompress with a size cap. ValueError when the output would pass MAX_INFLATED."""
+    d = zlib.decompressobj(wbits)
+    out = d.decompress(raw, MAX_INFLATED)
+    if d.unconsumed_tail:
+        raise ValueError(f"compressed body inflates past {MAX_INFLATED // (1024 * 1024)} MB; not read")
+    return out
+
+
 def _decode_body(raw, enc):
+    """Undo gzip/deflate (capped at MAX_INFLATED; overflow raises ValueError). Bad data: raw bytes."""
     enc = (enc or "").lower()
     if raw[:2] == b"\x1f\x8b" or enc == "gzip":
         try:
-            return gzip.decompress(raw)
-        except OSError:
+            return _inflate(raw, 16 + zlib.MAX_WBITS)
+        except zlib.error:
             return raw
     if enc == "deflate":
         for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
             try:
-                return zlib.decompress(raw, wbits)
+                return _inflate(raw, wbits)
             except zlib.error:
                 pass
     return raw
@@ -347,22 +370,42 @@ def jsonld_types(raws):
 
 
 def detect_challenge(status, title, body_text, visible_len):
-    """Returns (stop_reason or None, warning or None)."""
+    """Is this response a bot wall? Returns (stop_reason or None, warning or None).
+
+    status       HTTP status (int; 0 when unknown).
+    title        the page <title> text, or None.
+    body_text    the raw HTML (preferred: urllib body, or Playwright `page.content()`), or the visible
+                 text when that is all the caller has (ux-review walk.py passes innerText). Attribute
+                 and script markup checks only fire on raw HTML; the rest works on either.
+    visible_len  number of visible text characters on the page (not the HTML length): the
+                 "thin page" test that gates generic names and titles.
+    """
     t = (title or "").lower()
     low = (body_text or "").lower()
     wall_status = status in WALL_STATUS
     thin = visible_len < SUBSTANTIAL
+    gated = wall_status or visible_len < GENERIC_THIN
+    suffix = f" (HTTP {status})" if status not in (0, 200) else ""
     if status == 429:
         return "HTTP 429 (rate limited)", None
-    for m in PROVIDER_MARKUP:
-        if m in low:
-            return f"challenge markup '{m}'" + (f" (HTTP {status})" if status != 200 else ""), None
-    for m in TITLE_STRONG:
-        if m in t:
-            return f"title contains '{m}'", None
+    m = PROVIDER_SPECIFIC.search(body_text or "")
+    if m:
+        return f"challenge markup '{m.group(0)[:60]}'" + suffix, None
+    if gated:
+        for g in PROVIDER_GENERIC:
+            if g in low:
+                return f"challenge markup '{g}'" + suffix, None
+        for g in TITLE_STRONG:
+            if g in t:
+                return f"title contains '{g}'", None
+    warning = None
+    if not gated:
+        hit = next((g for g in PROVIDER_GENERIC[:3] if g in low), None) or next((g for g in TITLE_STRONG if g in t), None)
+        if hit:
+            warning = f"mentions '{hit}' on an HTTP {status} page with {visible_len} visible characters: " \
+                      "not treated as a wall; check it by eye"
     if "cf-turnstile" in low and (wall_status or thin) and "<form" in low:
         return "Turnstile challenge form", None
-    warning = None
     for m in TITLE_MARKERS:
         if m in t:
             if wall_status or thin:
@@ -470,7 +513,11 @@ def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0):
     if problem:
         print(f"[WARN] sitemap {url}: {problem}; skipped", file=sys.stderr)
         return []
-    body = _decode_body(body, None)  # .xml.gz served as a file
+    try:
+        body = _decode_body(body, None)  # .xml.gz served as a file
+    except ValueError as e:
+        print(f"[WARN] sitemap {url}: {e}; skipped", file=sys.stderr)
+        return []
     text = to_text(body, headers)
     m = re.search(r"<title[^>]*>(.*?)</title>", text[:20000], re.I | re.S)
     visible = re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text))
