@@ -1,0 +1,5 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Custom error tracker</title>
+<script>// a self-hosted tracker that reports with a GET image beacon (not on the default block list)
+addEventListener('error',e=>{try{if(e.filename&&new URL(e.filename).origin===location.origin)
+new Image().src='https://errors.qa-tracker.test/report?m='+encodeURIComponent(e.message)}catch(x){}});</script></head>
+<body><main>Custom error tracker</main></body></html>

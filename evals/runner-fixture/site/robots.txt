@@ -5,3 +5,10 @@ Allow: /
 
 User-agent: Googlebot
 Allow: /api/v1/registrations/
+Disallow: /gb-private/
+
+User-agent: Googlebot-Image
+Disallow: /photos/
+
+User-agent: Googlebot-Image
+Disallow: /photos2/

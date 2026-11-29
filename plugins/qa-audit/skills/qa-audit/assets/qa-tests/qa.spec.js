@@ -1,10 +1,12 @@
 // qa-audit: deterministic post-deploy checks, driven by qa-suite.json.
 // Never submits forms, payments or messages: form checks read fields and
 // fire a synthetic "sent" event to see whether analytics reacts.
-// Analytics and ad hits are answered locally with 204 (never reach production
-// GA4, Ads, Meta or LinkedIn); form backends, schedulers and error reporters
-// are aborted (suite.block, plus a default list). Every non-GET request that
-// was not stopped is listed on the test as a "sent" annotation.
+// Every request goes through one route. Analytics and ad hits are answered
+// locally with 204 (never reach production GA4, Ads, Meta or LinkedIn); form
+// backends, schedulers and error reporters are aborted (suite.block, plus a
+// default list); every other non-GET/HEAD request is aborted too unless it
+// matches suite.allowWrite. Stopped requests are listed as "blocked", allowed
+// writes as "sent".
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
@@ -45,23 +47,32 @@ const BLOCK_DEFAULT = [
   'api\\.rollbar\\.com', 'browser-intake-[a-z0-9-]*datadoghq',
 ];
 const BLOCK = new RegExp((suite.blockDefaults === false ? [] : BLOCK_DEFAULT).concat(suite.block || []).join('|') || '(?!)');
+// Writes (POST, PUT, PATCH, DELETE...) are aborted unless the URL matches one of
+// these regexes: an explicit opt-in per endpoint, never a default.
+const ALLOW_WRITE = (suite.allowWrite || []).length ? new RegExp(suite.allowWrite.join('|')) : null;
+const READ = new Set(['GET', 'HEAD']);
 const isStopped = u => ANALYTICS.test(u) || BLOCK.test(u);
 
-// Analytics hits get an empty 204 (the page sees success, no console noise);
-// block-list requests are aborted. Both are recorded, nothing reaches the host.
+// One route for every request: analytics hits get an empty 204 (the page sees
+// success, no console noise); block-list hosts and non-allow-listed writes are
+// aborted. All are recorded; nothing stopped reaches the host.
 async function guard(page) {
   if (page.__qaGuarded) return;
   page.__qaGuarded = true;
   page.__qaHits = [];
   page.__qaBlocked = [];
   page.__qaSent = [];
-  await page.route(u => isStopped(u.href), r => {
-    const u = r.request().url();
-    if (ANALYTICS.test(u)) { page.__qaHits.push(u); return r.fulfill({ status: 204, body: '' }); }
-    page.__qaBlocked.push(`${r.request().method()} ${u}`);
-    return r.abort('blockedbyclient');
+  page.__qaStopped = new Set();  // URLs the runner itself stopped (not page errors)
+  await page.route('**/*', r => {
+    const q = r.request(), u = q.url(), m = q.method();
+    if (ANALYTICS.test(u)) { page.__qaHits.push(u); page.__qaStopped.add(u); return r.fulfill({ status: 204, body: '' }); }
+    if (BLOCK.test(u) || (!READ.has(m) && !(ALLOW_WRITE && ALLOW_WRITE.test(u)))) {
+      page.__qaBlocked.push(`${m} ${u}`); page.__qaStopped.add(u);
+      return r.abort('blockedbyclient');
+    }
+    if (!READ.has(m)) page.__qaSent.push(`${m} ${u}`);
+    return r.fallback();
   });
-  page.on('request', q => { if (q.method() !== 'GET' && q.method() !== 'HEAD' && !isStopped(q.url())) page.__qaSent.push(`${q.method()} ${q.url()}`); });
 }
 
 async function dismiss(page) {
@@ -119,8 +130,12 @@ function known(c, items) {
   });
 }
 
-const hasId = (page, id) => page.evaluate(id => [...document.scripts].some(s => (s.src || '').includes(id) || s.textContent.includes(id)) ||
-  performance.getEntriesByType('resource').some(r => r.name.includes(id)), id);
+// Whole-token match: G-ABC must not match G-ABCD (or GTM-X inside GTM-XY).
+const idRe = id => `(?<![A-Za-z0-9_-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`;
+const hasId = (page, id) => page.evaluate(src => { const re = new RegExp(src); return [...document.scripts].some(s => re.test(s.src || '') || re.test(s.textContent)) ||
+  performance.getEntriesByType('resource').some(r => re.test(r.name)); }, idRe(id));
+// Exact GA4 measurement id of a stopped hit (tid=), not a substring.
+const tidOf = u => { try { return new URL(u).searchParams.get('tid'); } catch (e) { return null; } };
 
 const RUN = {
   async status(page, c) {
@@ -157,9 +172,9 @@ const RUN = {
   // mode "basic" send nothing before consent: use tag_present there instead.
   async ga4_tag(page, c) {
     await open(page, c.url);
-    const tag = await page.evaluate(id => [...document.scripts].some(s => (s.src || '').includes(id) || s.textContent.includes(id)), c.measurementId);
+    const tag = await page.evaluate(src => { const re = new RegExp(src); return [...document.scripts].some(s => re.test(s.src || '') || re.test(s.textContent)); }, idRe(c.measurementId));
     expect(tag, `gtag with ${c.measurementId} on the page`).toBeTruthy();
-    await expect.poll(() => page.__qaHits.some(u => u.includes(`tid=${c.measurementId}`)), { message: `a GA4 hit with tid=${c.measurementId}`, timeout: WAIT }).toBe(true);
+    await expect.poll(() => page.__qaHits.some(u => tidOf(u) === c.measurementId), { message: `a GA4 hit with tid=${c.measurementId}`, timeout: WAIT }).toBe(true);
   },
 
   async click_event(page, c) {
@@ -236,11 +251,21 @@ const RUN = {
   // page.evaluate or foreign origins), then a report to `endpoint` must be
   // attempted. The report is aborted: nothing reaches the error tracker.
   async error_report(page, c) {
+    const re = new RegExp(c.endpoint || '/api/\\d+/(envelope|store)/|sentry|bugsnag|rollbar');
+    // The report endpoint is aborted before anything runs, whatever its method or
+    // host (a custom endpoint may not be on the block list or may use GET beacons).
+    await guard(page);
+    await page.route(u => re.test(u.href), r => {
+      // the SDK itself (script) and pages still load; only the report is stopped
+      if (['script', 'document', 'stylesheet'].includes(r.request().resourceType())) return r.fallback();
+      const u = r.request().url();
+      page.__qaBlocked.push(`${r.request().method()} ${u}`); page.__qaStopped.add(u);
+      return r.abort('blockedbyclient');
+    });
     await open(page, c.url);
     const origin = new URL(page.url()).origin;
     await page.route(`${origin}/__qa_error.js`, r => r.fulfill({ contentType: 'text/javascript', body: "throw new Error('qa-audit synthetic error (ignore)')" }));
     await page.evaluate(() => { const s = document.createElement('script'); s.src = '/__qa_error.js'; document.head.appendChild(s); });
-    const re = new RegExp(c.endpoint || '/api/\\d+/(envelope|store)/|sentry|bugsnag|rollbar');
     await expect.poll(() => page.__qaBlocked.some(u => re.test(u)), { message: `an error report to /${re.source}/ (aborted)`, timeout: WAIT }).toBe(true);
   },
 
@@ -274,8 +299,12 @@ const RUN = {
       if (k === 'user-agent') { if (!lastUA) { cur = { agents: [], rules: [] }; groups.push(cur); } cur.agents.push(v.toLowerCase()); lastUA = true; }
       else { lastUA = false; if (cur && (k === 'allow' || k === 'disallow')) cur.rules.push({ allow: k === 'allow', path: v }); }
     }
+    // RFC 9309 / Google: only the group(s) with the longest matching user-agent
+    // token apply (groups naming the same token are merged); else the * group(s).
     const ua = c.agent.toLowerCase();
-    let g = groups.filter(x => x.agents.some(a => a !== '*' && ua.startsWith(a)));
+    const len = x => Math.max(-1, ...x.agents.filter(a => a !== '*' && ua.startsWith(a)).map(a => a.length));
+    const best = Math.max(-1, ...groups.map(len));
+    let g = best > 0 ? groups.filter(x => len(x) === best) : [];
     if (!g.length) g = groups.filter(x => x.agents.includes('*'));
     const rules = g.flatMap(x => x.rules).filter(r => r.path);
     const rx = p => new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\\\$$/, '$'));
@@ -337,7 +366,7 @@ const RUN = {
   // not counted; repeats are merged into one line with a count.
   async console_clean(page, c) {
     const errors = [];
-    const skip = u => !u ? false : isStopped(u) || IGNORE.some(i => u.includes(i)) || /^chrome-extension:\/\//.test(u);
+    const skip = u => !u ? false : isStopped(u) || (page.__qaStopped && page.__qaStopped.has(u)) || IGNORE.some(i => u.includes(i)) || /^chrome-extension:\/\//.test(u);
     page.on('pageerror', e => errors.push(`pageerror: ${e.message.split('\n')[0]}`));
     page.on('console', m => { if (m.type() === 'error' && !skip(m.location().url)) errors.push(`console: ${m.text().split('\n')[0]}`); });
     page.on('response', r => { if (r.status() >= 400 && !skip(r.url())) errors.push(`${r.status()} ${r.request().method()} ${r.url()}`); });
@@ -356,7 +385,13 @@ const RUN = {
       const [w, h] = VIEWPORTS[v];
       await page.setViewportSize({ width: w, height: h });
       await open(page, c.url);
-      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      // Late fonts, images and widgets widen pages after load: wait for fonts and a
+      // bounded network quiet period, then sample until two readings agree (max kept).
+      await page.evaluate(() => Promise.race([document.fonts ? document.fonts.ready : null, new Promise(r => setTimeout(r, 5000))]));
+      await settle(page, 4000);
+      const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+      let sw = await width();
+      for (let i = 0, prev = -1; i < 6 && sw !== prev; i++) { prev = sw; await sleep(400); sw = Math.max(sw, await width()); }
       await page.screenshot({ path: test.info().outputPath(`${c.id}-${v}.png`) });
       expect(sw, `${c.url} at ${v} ${w}px: page width`).toBeLessThanOrEqual(w + 1);
     }

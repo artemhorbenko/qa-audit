@@ -28,7 +28,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from validate_audit import validate  # noqa: E402
+from validate_audit import LANGS, unsafe_path, validate  # noqa: E402
 from make_tests import write_tests  # noqa: E402
 from build_handoff import write_handoff, write_tasks  # noqa: E402
 
@@ -41,23 +41,37 @@ def build(audit, template):
     if not BLOCK.search(template):
         raise ValueError('the template has no <script type="application/json" id="audit"> block')
     page = BLOCK.sub(lambda m: m.group(1) + blob + m.group(3), template, count=1)
-    page = re.sub(r'<html lang="[^"]*"', f'<html lang="{audit.get("lang", "en")}"', page, count=1)
+    lang = audit.get("lang") if audit.get("lang") in LANGS else "en"  # allowlist: never raw input in markup
+    page = re.sub(r'<html lang="[^"]*"', lambda m: f'<html lang="{lang}"', page, count=1)
     title = audit.get("title")
     if title:
-        safe = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe = str(title).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         page = re.sub(r"<title>.*?</title>", lambda m: f"<title>{safe}</title>", page, count=1, flags=re.S)
     return page
 
 
+def inside(path, root):
+    """True when the resolved path is root itself or below it (symlinks resolved)."""
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
 def copy_evidence(audit, src_dir, out_dir):
+    """Copy evidence files next to the page. The source must stay under the audit
+    folder and the destination under the out folder (no .., absolute paths or
+    symlinks out); anything else is skipped with a warning, never copied."""
     n = 0
-    for d in (audit.get("detail") or {}).values():
-        for e in d.get("evid") or []:
-            rel = e.get("src")
-            if not rel or re.match(r"^(https?:|data:|/)", rel):
+    detail = audit.get("detail") if isinstance(audit.get("detail"), dict) else {}
+    for d in detail.values():
+        for e in (d.get("evid") if isinstance(d, dict) and isinstance(d.get("evid"), list) else []):
+            rel = e.get("src") if isinstance(e, dict) else None
+            if not isinstance(rel, str) or not rel or re.match(r"^(https?:|data:)", rel):
                 continue
             a, b = os.path.join(src_dir, rel), os.path.join(out_dir, rel)
-            if os.path.abspath(a) != os.path.abspath(b) and os.path.exists(a):
+            if unsafe_path(rel) or not inside(a, src_dir) or not inside(b, out_dir):
+                print(f"[WARN]  evidence '{rel}' is outside the audit or out folder: not copied")
+                continue
+            if os.path.realpath(a) != os.path.realpath(b) and os.path.isfile(a):
                 os.makedirs(os.path.dirname(b), exist_ok=True)
                 shutil.copy2(a, b)
                 n += 1

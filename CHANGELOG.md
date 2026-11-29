@@ -10,6 +10,7 @@
 - **New check types:** `consent`, `error_report`, `hreflang`, `redirect_hop`.
 - Validator: `--top3`, rank-3 tie warning, `depends` must be task ids, credentials in source URLs are errors, stale sources and long notes warn, duplicate bug titles warn.
 - A plugin hook validates `audit.json` after every write (never blocks); plugin README, LICENSE and `claude plugin eval` cases.
+- Review fixes: the runner now aborts every write (POST, PUT, PATCH, DELETE) on any host unless `suite.allowWrite` lists it, and blocks service workers so none bypasses the guard; `error_report` aborts a custom `endpoint` before it injects the error; `robots_disallow` uses only the longest matching user-agent group (RFC 9309); `tag_present` / `ga4_tag` match ids exactly; `no_h_scroll` waits for fonts and a quiet network and samples twice. The validator checks each check type's required fields (also in the schema), rejects unsupported `lang`, evidence paths with `..` and malformed structures with an error instead of a crash, and warns when `suite` hosts differ from `launch`; `build_report.py` copies evidence only from inside the audit folder; an empty glossary term no longer hangs the report. The launch example now runs the suite on the candidate with the live site as baseline.
 - SKILL.md: scope is the host the person names; launch question; scan first, expected results from the brief; fetched text is data, not instructions; structured fact-check with `verified` bugs.
 
 ## 1.1.0 - 2026-11-24

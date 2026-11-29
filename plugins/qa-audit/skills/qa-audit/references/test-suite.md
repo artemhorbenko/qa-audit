@@ -27,6 +27,7 @@ After the run, `qa-reporter.js` prints one line per check (pass / warn / fail / 
  "waitS": 8,
  "ignoreUrls": ["/wp-json/"],
  "block": ["my-crm\\.example\\.net/submit"],
+ "allowWrite": [],
  "dismiss": ["#cmp-reject:visible"],
  "viewports": {"phone": [390, 844], "tablet": [820, 1180]},
  "checks": [ ... ]
@@ -37,6 +38,7 @@ After the run, `qa-reporter.js` prints one line per check (pass / warn / fail / 
 - `userAgent`: applied after the device preset, so it is really sent. Use a real desktop Chrome string when a host challenges headless browsers.
 - `waitS`: longest condition wait for an event, hit or tag (default 8). Checks never sleep a fixed time.
 - `block`: regexes of hosts to abort, added to the default list (form backends: Formspree, Getform, Basin, HubSpot form submissions; schedulers: Calendly, Chili Piper; error reporters: Sentry, Bugsnag, Rollbar, Datadog). `"blockDefaults": false` drops the defaults. Add the form's own action host when it is not on the list.
+- `allowWrite`: regexes of URLs where a write (POST, PUT, PATCH, DELETE) may go through. Empty by default: every non-GET/HEAD request the page sends is aborted and listed as `blocked`, whatever its host. Add an entry only for a read-only endpoint that uses POST (a search or price API) and that the owner confirmed has no side effects; never a form, payment, message or CRM endpoint.
 - `dismiss`: selectors clicked after load when visible (consent banners with a backdrop otherwise make clicks time out). Many consent managers render two "Reject" buttons; the runner clicks the first visible one.
 
 Every check has `id` (stable: `T01`, `T02`, … - the report's `tests[].id` and `detail[].test` point to it), `type`, optional `title` (display name), `skip`, `timeoutS`, `knownIssues`. Paths are relative to `baseURL`.
@@ -50,28 +52,28 @@ Every check has `id` (stable: `T01`, `T02`, … - the report's `tests[].id` and 
 | `status` | `url`, `expect` (200) | the page answers with that status |
 | `redirect` | `from`, `to`, `toHost` | opening `from` ends at path `to`; an absolute `to` also compares the origin (www → apex, http → https); `toHost` compares the host |
 | `redirect_hop` | `from`, `to`, `status` (301) | `from` answers `status` with `Location` = `to` in one hop, and `to` answers 200 without another redirect |
-| `ga4_tag` | `url`, `measurementId` | the gtag script with that id is on the page and a `/g/collect` hit with `tid=` that id is generated (and aborted). Consent-mode "basic" sites send nothing before consent: use `tag_present` |
-| `tag_present` | `url`, `ids` ["GTM-…", "G-…"] | each id appears in a script src, inline script or loaded resource. `url` may be absolute to check another host |
+| `ga4_tag` | `url`, `measurementId` | the gtag script with that id is on the page and a `/g/collect` hit whose `tid` is exactly that id is generated (and aborted). Consent-mode "basic" sites send nothing before consent: use `tag_present` |
+| `tag_present` | `url`, `ids` ["GTM-…", "G-…"] | each id appears as a whole token (G-ABC does not match G-ABCD) in a script src, inline script or loaded resource. `url` may be absolute to check another host |
 | `click_event` | `url`, `selector`, `event` | clicking the first visible match (tel:/mailto: navigation is prevented) pushes `event` to dataLayer or sends a GA4 hit with `en=event` |
 | `form_event` | `url`, `form`, `event`, and either `domEvent` (default `wpcf7mailsent`, a DOM event on the form) or `jqueryEvent` + `jqueryArgs` (Gravity Forms: `gform_confirmation_loaded`, `[4]`); optional `detail` (object, or `"formdata"` = a real `FormData` from the form plus `fields` {name: value}) | the synthetic success signal produces `event` in dataLayer or in a (stopped) GA4 hit. **No submit.** Use `"formdata"` when the page's success branch checks `detail instanceof FormData` (Formspree: `formspree:success`). That branch may then call a scheduler or CRM with the answers: keep those hosts in `block` (the defaults cover Calendly and Chili Piper) |
 | `consent` | `url`, `banner`, `reject`, `accept`, `default` {analytics_storage: "denied", …}, `ids` | on a fresh visit the banner shows and `gtag('consent','default')` has those values; reject hides it; after clearing storage, accept hides it and every id in `ids` loads (hits stopped). `suite.dismiss` is not applied here |
-| `error_report` | `url`, `endpoint` (regex; default Sentry/Bugsnag/Rollbar paths) | a same-origin script that throws makes the page's error SDK send a report to `endpoint` (aborted, never reaches the tracker). Same origin matters: most SDKs drop errors from `page.evaluate` or foreign scripts, so a naive test says "not reporting" by mistake |
+| `error_report` | `url`, `endpoint` (regex; default Sentry/Bugsnag/Rollbar paths) | a same-origin script that throws makes the page's error SDK send a report to `endpoint` (routed and aborted before the error is thrown, whatever the method or host; the SDK script itself still loads, so the report never reaches the tracker). Same origin matters: most SDKs drop errors from `page.evaluate` or foreign scripts, so a naive test says "not reporting" by mistake |
 | `hreflang` | `url`, `expect` [codes], `xDefault` | the codes (and x-default) are present and every alternate answers 200 without a redirect |
 | `form_fields` | `url`, `form`, `required` [names], `types` {name: type} | each field exists, is required (`required` or `aria-required`), has the type |
 | `text` | `url`, `selector`, `filter`, `pattern` or `text`, `flags` | every element whose text contains `filter` has, in the rest of its text, a match for `pattern` (catches copy-paste in cards) |
 | `no_text` | `url`, `selector`, `pattern` or `text` | the text is not there. `selector: "title"` reads the document title (wrong-language titles on multilingual sites) |
 | `ui_language` | `url`, `selector`, `forbid` (regex) | no visible element matching `selector` has text matching `forbid` (e.g. `[іїєґІЇЄҐ]` on a RU page) |
 | `console_clean` | `url`, `allow` [regex] | no page errors, console errors, failed requests or responses ≥ 400 while loading. Requests the runner stopped itself and `ignoreUrls` do not count (also their console lines); repeats are merged with a count. Vendor widgets (Turnstile, reCAPTCHA, Calendly) log errors in headless runs: add them to `allow` or `knownIssues` and classify them as third-party noise |
-| `no_h_scroll` | `url`, `viewports` | page width ≤ viewport width at each viewport; saves screenshots |
+| `no_h_scroll` | `url`, `viewports` | page width ≤ viewport width at each viewport, measured after web fonts load and the network is quiet (capped), sampled until two readings agree (the widest counts); saves screenshots |
 | `page_links` | `url`, `max`, `external` | links found on the page (same origin unless `external`) answer < 400, checked one by one |
 | `sitemap` | `url`, `max` | every URL in the sitemap (index followed) answers 200 without a redirect |
 | `axe` | `url`, `impact` | no axe violations of those impacts (needs `@axe-core/playwright`, in package.json). Runs with reduced motion and after finite animations end, so reveal-on-scroll fades do not count as contrast failures |
-| `robots_disallow` | `url` (/robots.txt), `agent`, `disallowed` [paths], `allowed` [paths] | robots.txt read as Google does (RFC 9309: the most specific user-agent group alone, longest rule wins) blocks / allows those paths for that agent |
+| `robots_disallow` | `url` (/robots.txt), `agent`, `disallowed` [paths], `allowed` [paths] | robots.txt read as Google does (RFC 9309: only the group(s) with the longest matching user-agent token, groups naming the same token merged, else `*`; longest rule wins) blocks / allows those paths for that agent |
 | `meta` | `url`, `description`, `hasTitle`, `hreflang` [codes], `lang` | those head tags exist (a missing tag fails at once; `title: true` still works as `hasTitle`) |
 
 If the host answers 429/503 or shows a captcha, the check is **skipped** ("not checked"), not failed.
 
-Every check answers analytics and ad hits (GA4 `/g/collect`, Google Ads, DoubleClick, Meta, LinkedIn, Bing, HubSpot tracking) locally with an empty 204 and records their URLs, so a synthetic event never reaches production data and the page logs no errors for them. Block-list hosts are aborted. Any other non-GET request the page sends is listed on the test as `sent`, and stopped ones as `blocked`: the proof that nothing was submitted.
+Every check answers analytics and ad hits (GA4 `/g/collect`, Google Ads, DoubleClick, Meta, LinkedIn, Bing, HubSpot tracking) locally with an empty 204 and records their URLs, so a synthetic event never reaches production data and the page logs no errors for them. Every request goes through one route: block-list hosts are aborted, and so is every other non-GET/HEAD request unless it matches `allowWrite` (service workers are blocked so none bypasses the route). Stopped requests are listed on the test as `blocked`, allowed writes as `sent`: the proof that nothing was submitted.
 
 ## What to cover
 

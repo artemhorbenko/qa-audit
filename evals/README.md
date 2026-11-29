@@ -9,8 +9,8 @@
 cd evals/runner-fixture/site && python3 -m http.server 8765 &   # and 8766 for the baseline run
 cp -r ../../plugins/qa-audit/skills/qa-audit/assets/qa-tests /tmp/qt && cp ../qa-suite.json /tmp/qt/
 cd /tmp/qt && npm i && npx playwright install chromium && npx playwright test
-# expected: every check titled "expected to FAIL" fails (F03, F06x, F11, F12, F15, F22x, F23x, F24, F26x, F27x, F28),
-# F23 ends as "warn" (known issue), everything else passes
+# expected: every check titled "expected to FAIL" fails (F03, F06x, F11, F12, F15, F22x, F23x, F24, F26x, F27x, F28,
+# F32, F33, F37), F23 ends as "warn" (known issue), F35 lists its allowed POST as "sent", everything else passes
 QA_ONLY=F01,F26,F27 QA_BASELINE_URL=http://127.0.0.1:8766 npx playwright test
 # expected summary: F01 and F26 pass on both; F27 differs (its `to` is absolute, so the baseline host fails)
 ```

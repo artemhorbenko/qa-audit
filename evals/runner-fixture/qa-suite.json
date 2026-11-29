@@ -1,4 +1,4 @@
-{"baseURL":"http://127.0.0.1:8765","delayMs":100,"dismiss":["#cmp .reject"],"checks":[
+{"baseURL":"http://127.0.0.1:8765","delayMs":100,"dismiss":["#cmp .reject"],"allowWrite":["/api/allowed$"],"checks":[
 {"id": "F01", "type": "status", "url": "/"},
 {"id": "F02", "type": "click_event", "url": "/", "selector": "a[href^='tel:']", "event": "phone_click"},
 {"id": "F03", "type": "click_event", "url": "/", "selector": "a[href^='mailto:']", "event": "email_click", "title": "expected to FAIL"},
@@ -34,5 +34,12 @@
 {"id": "F27x", "type": "redirect", "from": "/sub", "to": "http://localhost:8765/sub/", "title": "expected to FAIL (host differs)"},
 {"id": "F28", "type": "meta", "url": "/nometa.html", "description": true, "hasTitle": true, "timeoutS": 20, "title": "expected to FAIL fast (no description)"},
 {"id": "F29", "type": "axe", "url": "/reveal.html", "title": "reduced motion: no contrast hit mid-fade"},
-{"id": "F30", "type": "no_text", "url": "/", "selector": "title", "pattern": "Lorem"}
+{"id": "F30", "type": "no_text", "url": "/", "selector": "title", "pattern": "Lorem"},
+{"id": "F31", "type": "robots_disallow", "agent": "Googlebot-Image", "disallowed": ["/photos/a", "/photos2/a"], "allowed": ["/gb-private/x", "/admin"], "title": "longest user-agent match only; same-token groups merged"},
+{"id": "F32", "type": "tag_present", "url": "/analytics.html", "ids": ["G-TEST12"], "timeoutS": 30, "title": "expected to FAIL (G-TEST12 is only a prefix of G-TEST123)"},
+{"id": "F33", "type": "ga4_tag", "url": "/analytics.html", "measurementId": "G-TEST12", "timeoutS": 30, "title": "expected to FAIL (tid must match exactly)"},
+{"id": "F34", "type": "click_event", "url": "/write.html", "selector": "#lead", "event": "write_blocked", "title": "same-origin POST aborted by default"},
+{"id": "F35", "type": "click_event", "url": "/write.html", "selector": "#ok", "event": "write_sent", "title": "POST on suite.allowWrite goes through"},
+{"id": "F36", "type": "error_report", "url": "/errors-custom.html", "endpoint": "qa-tracker\\.test/report", "title": "custom GET endpoint routed and aborted"},
+{"id": "F37", "type": "no_h_scroll", "url": "/late.html", "viewports": ["phone"], "title": "expected to FAIL (page widens 700 ms after load)"}
 ]}

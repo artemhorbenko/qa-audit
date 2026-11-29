@@ -696,8 +696,415 @@
           }
          }
         }
+       },
+       "endpoint": {
+        "type": "string",
+        "description": "error_report: regex of the error tracker's report URL (aborted before the error is injected)."
        }
-      }
+      },
+      "allOf": [
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "status"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "redirect"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "from",
+          "to"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "redirect_hop"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "from",
+          "to"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "ga4_tag"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "measurementId"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "tag_present"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "ids"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "click_event"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "selector",
+          "event"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "form_event"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "form",
+          "event"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "form_fields"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "form"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "text"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "selector"
+         ],
+         "anyOf": [
+          {
+           "required": [
+            "text"
+           ]
+          },
+          {
+           "required": [
+            "pattern"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "no_text"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ],
+         "anyOf": [
+          {
+           "required": [
+            "text"
+           ]
+          },
+          {
+           "required": [
+            "pattern"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "ui_language"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url",
+          "selector",
+          "forbid"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "console_clean"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "no_h_scroll"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "page_links"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "axe"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "meta"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "robots_disallow"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "agent"
+         ],
+         "anyOf": [
+          {
+           "required": [
+            "disallowed"
+           ]
+          },
+          {
+           "required": [
+            "allowed"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "consent"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ],
+         "anyOf": [
+          {
+           "required": [
+            "banner"
+           ]
+          },
+          {
+           "required": [
+            "default"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "error_report"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "hreflang"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "then": {
+         "required": [
+          "url"
+         ]
+        }
+       }
+      ],
+      "description": "Each type needs its own fields (allOf below; validate_audit.py SUITE_REQ mirrors it)."
      }
     },
     "baseline": {
@@ -733,6 +1140,13 @@
       }
      ],
      "description": "Selectors clicked when visible after load (consent banners)."
+    },
+    "allowWrite": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Regexes of URLs where the runner lets a write (POST, PUT, PATCH, DELETE) through. Every other non-GET/HEAD request is aborted and listed as blocked."
     }
    }
   },

@@ -32,6 +32,7 @@ module.exports = defineConfig({
     baseURL: base,
     locale: suite.locale || 'uk-UA',
     reducedMotion: 'reduce', // reveal-on-scroll fades otherwise read as contrast failures in axe
+    serviceWorkers: 'block', // service-worker requests bypass page.route: the write guard must see them all
     actionTimeout: 15000,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',

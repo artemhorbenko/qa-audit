@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Writes</title>
+<script>window.dataLayer=[];
+const post=(u,ok,no)=>fetch(u,{method:'POST',body:'qa'}).then(()=>dataLayer.push({event:ok}),()=>dataLayer.push({event:no}));
+</script></head>
+<body><main>
+<button id="lead" onclick="post('/api/lead','write_leaked','write_blocked')">Same-origin POST, not allow-listed</button>
+<button id="ok" onclick="post('/api/allowed','write_sent','write_blocked')">POST on suite.allowWrite</button>
+</main></body></html>

@@ -9,10 +9,12 @@ Errors (exit 1) break the report or the skill's rules; warnings (exit 0)
 are worth a look. Evidence image paths are checked relative to the
 audit.json folder. Standard library only.
 """
+import datetime
 import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 AREAS = {"flows", "forms", "links", "errors", "mobile", "browsers", "a11y", "perf", "analytics", "copy", "deploy"}
 GROUPS = {"works", "looks", "health", "measure"}
@@ -27,6 +29,7 @@ VIA = {"opened", "api", "export", "snippet", "snapshot", "lab"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CRED = re.compile(r"[?&](key|api_key|apikey|token|access_token)=", re.I)
 TASK_ID = re.compile(r"^BUG-\d{2,}$")
+UNSAFE_PATH = re.compile(r"(^|[\\/])\.\.([\\/]|$)")
 TOKENS = re.compile(r"\{(health|qw|n|conf|passed|failed|warned|checks|crit|tests|nc)\}")
 TEXT_KEYS = ["headline", "lead", "areasH", "flowsH", "matrixH", "bugsH", "nextH", "planH", "dataH"]
 EVID_KINDS = {"shot", "log", "console", "network", "dom", "psi", "axe"}
@@ -34,33 +37,114 @@ EVID_KINDS = {"shot", "log", "console", "network", "dom", "psi", "axe"}
 SUITE_TYPES = {"status", "redirect", "ga4_tag", "click_event", "form_event", "form_fields", "text", "no_text",
                "ui_language", "console_clean", "no_h_scroll", "page_links", "sitemap", "axe", "meta",
                "tag_present", "robots_disallow", "consent", "error_report", "hreflang", "redirect_hop"}
+# fields each check type needs; a tuple means "at least one of" (mirrors audit.schema.json)
+SUITE_REQ = {
+    "status": ["url"], "redirect": ["from", "to"], "redirect_hop": ["from", "to"],
+    "ga4_tag": ["url", "measurementId"], "tag_present": ["url", "ids"],
+    "click_event": ["url", "selector", "event"], "form_event": ["url", "form", "event"],
+    "form_fields": ["url", "form"], "text": ["url", "selector", ("text", "pattern")],
+    "no_text": ["url", ("text", "pattern")], "ui_language": ["url", "selector", "forbid"],
+    "console_clean": ["url"], "no_h_scroll": ["url"], "page_links": ["url"], "sitemap": [],
+    "axe": ["url"], "meta": ["url"], "robots_disallow": ["agent", ("disallowed", "allowed")],
+    "consent": ["url", ("banner", "default")], "error_report": ["url"], "hreflang": ["url"],
+}
+
+
+def objs(parent, key, E, name=None):
+    """(index, item) pairs of the list parent[key]; a wrong shape is an error, never a crash."""
+    name = name or key
+    v = parent.get(key) if isinstance(parent, dict) else None
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        E(f"{name} must be a list")
+        return []
+    out = []
+    for i, x in enumerate(v):
+        if isinstance(x, dict):
+            out.append((i, x))
+        else:
+            E(f"{name}[{i}] must be an object")
+    return out
+
+
+def obj(parent, key, E, name=None):
+    """parent[key] as a dict ({} when absent); a wrong shape is an error."""
+    v = parent.get(key) if isinstance(parent, dict) else None
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        E(f"{name or key} must be an object")
+        return {}
+    return v
+
+
+def parse_date(v):
+    """A real calendar date from YYYY-MM-DD, or None (2026-02-30 is None, not a crash)."""
+    if not isinstance(v, str) or not DATE.match(v):
+        return None
+    try:
+        return datetime.date.fromisoformat(v)
+    except ValueError:
+        return None
+
+
+def unsafe_path(p):
+    """True for a path that may leave the audit folder: absolute, drive letter or a .. segment."""
+    return isinstance(p, str) and (p.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", p) is not None or UNSAFE_PATH.search(p) is not None)
+
+
+def key(v):
+    """A hashable stand-in for an id or name of any JSON type."""
+    return v if isinstance(v, (str, int, float, bool)) or v is None else json.dumps(v, sort_keys=True)
+
+
+def host(u):
+    try:
+        return (urlsplit(str(u)).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 def ice(o):
+    if not isinstance(o, dict):
+        return 0
     return o.get("I", 0) * o.get("C", 0) * o.get("E", 0) if all(isinstance(o.get(k), int) for k in "ICE") else 0
 
 
 def top3(a):
     """Bug numbers (1-based) in report order: severity, then ICE, then file order."""
-    bugs = a.get("bugs") or []
+    bugs = a.get("bugs") if isinstance(a.get("bugs"), list) else []
     return sorted(range(1, len(bugs) + 1), key=lambda j: (rank(bugs[j - 1]), j))
 
 
 def rank(o):
+    if not isinstance(o, dict):
+        return 9, 0
     ice = o.get("I", 0) * o.get("C", 0) * o.get("E", 0) if all(isinstance(o.get(k), int) for k in "ICE") else 0
     s = SEV.index(o["sev"]) if o.get("sev") in SEV else 9
     return s, -ice
 
 
 def validate(a, base="."):
-    err, warn = [], []
-    E, W = err.append, warn.append
+    """Errors and warnings; malformed structures become errors, never a traceback."""
     if not isinstance(a, dict):
         return ["the file is not a JSON object"], []
+    try:
+        return _validate(a, base)
+    except Exception as e:  # last resort: a shape no guard below expected
+        return [f"malformed audit.json stopped the check ({type(e).__name__}: {e}); compare the structure with references/audit.schema.json"], []
 
-    if a.get("lang") not in LANGS:
-        W(f"lang '{a.get('lang')}' has no interface dictionary; labels fall back to English")
-    text = a.get("text") or {}
+
+def _validate(a, base="."):
+    err, warn = [], []
+    E, W = err.append, warn.append
+
+    if "lang" not in a:
+        W("lang is missing: the report falls back to English (en)")
+    elif a.get("lang") not in LANGS:
+        E(f"lang '{a.get('lang')}' is not supported: use one of {', '.join(sorted(LANGS))}")
+    text = obj(a, "text", E)
     for k in TEXT_KEYS:
         if not str(text.get(k, "")).strip():
             E(f"text.{k} is missing: every section needs a heading that states its point")
@@ -68,8 +152,8 @@ def validate(a, base="."):
         W("text contains '<': HTML is shown as plain text; use [[...]] to highlight words")
 
     # areas
-    areas = a.get("areas") or []
-    ids = [x.get("i") for x in areas]
+    areas = [x for _, x in objs(a, "areas", E)]
+    ids = [key(x.get("i")) for x in areas]
     if set(ids) != AREAS:
         W(f"areas should cover all 11 QA areas; missing: {sorted(AREAS - set(ids))}")
     if len(ids) != len(set(ids)):
@@ -95,23 +179,36 @@ def validate(a, base="."):
             v = x.get(k, 0)
             if not isinstance(v, int) or v < 0:
                 E(f"{p}.{k} must be a whole number >= 0")
-        if not (x.get("pass", 0) + x.get("fail", 0) + x.get("warn", 0)):
+        if not sum(v for v in (x.get("pass", 0), x.get("fail", 0), x.get("warn", 0)) if isinstance(v, int)):
             E(f"{p} has a score but no checks: give pass/fail/warn counts or set s to null")
-    if nc and not any(s.get("status") == "no" for s in a.get("sources", [])):
+    if nc and not any(s.get("status") == "no" for _, s in objs(a, "sources", lambda m: None)):
         W("some areas are not checked but no source is marked 'no': say what was missing")
 
     v = a.get("verdict")
-    if v is not None and (not isinstance(v.get("cur"), int) or not 0 <= v["cur"] <= 3):
+    if v is not None and not isinstance(v, dict):
+        E("verdict must be an object {cur, note}")
+    elif v is not None and (not isinstance(v.get("cur"), int) or isinstance(v.get("cur"), bool) or not 0 <= v["cur"] <= 3):
         E("verdict.cur must be 0-3 (blocks release, fix before next deploy, fix in backlog, ready)")
-    for i, r in enumerate(a.get("route") or []):
+    if "target" in a and not isinstance(a["target"], dict):
+        E("target must be an object {url, env, deploy, date}")
+    for i, r in objs(a, "route", E):
         if r.get("st") not in ("ok", "warn", "bad"):
             E(f"route[{i}].st must be ok, warn or bad")
 
     # bugs
-    bugs = a.get("bugs") or []
-    detail = a.get("detail") or {}
-    tests = {t.get("id") for t in a.get("tests") or []}
+    if a.get("bugs") is not None and not isinstance(a.get("bugs"), list):
+        E("bugs must be a list")
+    bugs = a.get("bugs") if isinstance(a.get("bugs"), list) else []
+    detail = obj(a, "detail", E)
+    for k in list(detail):
+        if not isinstance(detail[k], dict):
+            E(f"detail[\"{k}\"] must be an object")
+    detail = {k: d for k, d in detail.items() if isinstance(d, dict)}
+    tests = {key(t.get("id")) for _, t in objs(a, "tests", lambda m: None)}
     for i, o in enumerate(bugs):
+        if not isinstance(o, dict):
+            E(f"bugs[{i}] must be an object")
+            continue
         oid, p = i + 1, f"bugs[{i}] (#{i + 1})"
         for k in ("I", "C", "E"):
             if not isinstance(o.get(k), int) or not 1 <= o[k] <= 10:
@@ -134,28 +231,38 @@ def validate(a, base="."):
         if not d:
             E(f"{p} has no detail[\"{oid}\"]: every bug needs steps, expected, actual and evidence")
             continue
-        if len(d.get("steps") or []) < 2:
-            E(f"detail[\"{oid}\"].steps needs at least 2 steps to reproduce")
+        if not isinstance(d.get("steps") or [], list) or len(d.get("steps") or []) < 2:
+            E(f"detail[\"{oid}\"].steps needs at least 2 steps to reproduce (a list)")
+        for k in ("fix", "alt", "evid"):
+            if d.get(k) is not None and not isinstance(d[k], list):
+                E(f"detail[\"{oid}\"].{k} must be a list")
         for k in ("exp", "act", "effort", "risk"):
             if not str(d.get(k, "")).strip():
                 E(f"detail[\"{oid}\"].{k} is missing")
         if not d.get("fix"):
             E(f"detail[\"{oid}\"].fix needs at least one step")
-        ev = d.get("evid") or []
+        ev = d.get("evid") if isinstance(d.get("evid"), list) else []
         if o.get("ev") == "obs" and not ev:
             E(f"detail[\"{oid}\"].evid is empty: an observed bug needs a screenshot or a log line")
         for j, e in enumerate(ev):
+            if not isinstance(e, dict):
+                E(f"detail[\"{oid}\"].evid[{j}] must be an object")
+                continue
             if e.get("k") not in EVID_KINDS:
                 E(f"detail[\"{oid}\"].evid[{j}].k must be one of {', '.join(sorted(EVID_KINDS))}")
             if not e.get("src") and not e.get("t"):
                 E(f"detail[\"{oid}\"].evid[{j}] needs src (image) or t (log text)")
             src = e.get("src")
-            if src:
-                if re.match(r"^(https?:|data:|/)", src):
+            if src and not isinstance(src, str):
+                E(f"detail[\"{oid}\"].evid[{j}].src must be a string")
+            elif src:
+                if re.match(r"^(https?:|data:)", src):
                     W(f"detail[\"{oid}\"].evid[{j}].src should be a relative path next to the report (e.g. shots/01.jpg)")
+                elif unsafe_path(src):
+                    E(f"detail[\"{oid}\"].evid[{j}].src '{src}' leaves the audit folder (absolute or ..): keep evidence under the audit.json folder, e.g. shots/01.jpg")
                 elif not os.path.exists(os.path.join(base, src)):
                     E(f"detail[\"{oid}\"].evid[{j}].src '{src}' does not exist next to audit.json")
-        if d.get("test") and tests and d["test"] not in tests:
+        if d.get("test") and tests and key(d.get("test")) not in tests:
             E(f"detail[\"{oid}\"].test '{d['test']}' is not in tests")
         if not o.get("where"):
             W(f"{p} has no where (url / selector / file / plugin / setting): the agent hand-off needs a location")
@@ -168,9 +275,10 @@ def validate(a, base="."):
             E(f"detail[\"{k}\"] does not match any bug")
 
     ranked = sorted(range(1, len(bugs) + 1), key=lambda j: (rank(bugs[j - 1]), j))
+    plans = obj(a, "plans", E)
     for oid in ranked[:3]:
-        pl = (a.get("plans") or {}).get(str(oid))
-        if not pl or not all(str(pl.get(k, "")).strip() for k in ("h", "m", "t")):
+        pl = plans.get(str(oid))
+        if not isinstance(pl, dict) or not all(str(pl.get(k, "")).strip() for k in ("h", "m", "t")):
             E(f"top-3 bug #{oid} needs plans[\"{oid}\"] with h (what is broken), m (done when), t (how to verify)")
         d = detail.get(str(oid)) or {}
         for k in ("alt", "thr", "pm"):
@@ -178,16 +286,16 @@ def validate(a, base="."):
                 E(f"top-3 bug #{oid} needs detail.{k} (fix options, done-when threshold, pre-mortem)")
 
     # checklist, tests, suite
-    for i, c in enumerate(a.get("checklist") or []):
+    for i, c in objs(a, "checklist", E):
         if c.get("st") not in CHECK_ST or not c.get("t"):
             E(f"checklist[{i}] needs t and st ({', '.join(sorted(CHECK_ST))})")
     seen = set()
-    for i, t in enumerate(a.get("tests") or []):
+    for i, t in objs(a, "tests", E):
         if not t.get("id") or not t.get("t"):
             E(f"tests[{i}] needs id and t")
-        if t.get("id") in seen:
+        if key(t.get("id")) in seen:
             E(f"tests[{i}].id '{t.get('id')}' is used twice")
-        seen.add(t.get("id"))
+        seen.add(key(t.get("id")))
         if t.get("st") not in TEST_ST:
             E(f"tests[{i}].st must be one of {', '.join(sorted(TEST_ST))}")
         if t.get("area") not in AREAS:
@@ -195,45 +303,51 @@ def validate(a, base="."):
         if t.get("skipReason") and t["skipReason"] not in SKIP_REASONS:
             E(f"tests[{i}].skipReason must be one of {', '.join(sorted(SKIP_REASONS))}")
     suite = a.get("suite")
-    if suite:
+    if suite is not None and not isinstance(suite, dict):
+        E("suite must be an object {baseURL, checks}")
+    elif suite:
         err2, warn2 = validate_suite(suite)
         err += err2
         warn += warn2
-        sids = {c.get("id") for c in suite.get("checks", [])}
-        for t in a.get("tests") or []:
-            if t.get("id") not in sids:
+        sids = {key(c.get("id")) for _, c in objs(suite, "checks", lambda m: None)}
+        for _, t in objs(a, "tests", lambda m: None):
+            if key(t.get("id")) not in sids:
                 E(f"tests '{t.get('id')}' has no check with that id in suite.checks")
     elif a.get("tests"):
         W("tests are listed but there is no suite: the user cannot rerun them")
 
     # sources and numbers
-    sources = a.get("sources") or []
-    names = {s.get("name") for s in sources} | {s.get("id") for s in sources if s.get("id")}
-    by_ref = {s.get("id"): s for s in sources if s.get("id")}
-    by_ref.update({s.get("name"): s for s in sources})
+    sources = [s for _, s in objs(a, "sources", E)]
+    names = {key(s.get("name")) for s in sources} | {key(s.get("id")) for s in sources if s.get("id")}
+    by_ref = {key(s.get("id")): s for s in sources if s.get("id")}
+    by_ref.update({key(s.get("name")): s for s in sources})
     if not sources:
         E("sources is empty: list what was used and what was missing")
     for i, s in enumerate(sources):
         if s.get("status") not in STATUSES:
             E(f"sources[{i}].status must be ok, demo or no")
-    for i, k in enumerate(a.get("kpis") or []):
+    for i, k in objs(a, "kpis", E):
         val = str(k.get("v", ""))
         if not TOKENS.search(val) and re.search(r"\d", val):
             if not k.get("src"):
                 E(f"kpis[{i}] '{val}' has a number but no src")
-            elif k["src"] not in names:
+            elif not isinstance(k["src"], str) or k["src"] not in names:
                 E(f"kpis[{i}].src '{k['src']}' is not a source id or name")
             elif by_ref.get(k["src"], {}).get("status") == "no":
                 E(f"kpis[{i}] cites '{k['src']}', which is marked as not available")
-    for i, q in enumerate(a.get("answers") or []):
+    for i, q in objs(a, "answers", E):
         if not q.get("q") or not q.get("a"):
             E(f"answers[{i}] needs q and a (for a skipped question, a = the assumption taken)")
     st = a.get("stack")
     if st is not None and not (isinstance(st, list) and all(isinstance(x, str) for x in st)):
         E("stack must be a list of strings (detected CMS, plugins, analytics)")
-    gl = a.get("glossary") or {}
+    gl = obj(a, "glossary", E)
     for k, val in gl.items():
-        if not val.get("g") or not val.get("d"):
+        if not k.strip():
+            E("glossary has an empty key: every term needs a name")
+        if not isinstance(val, dict):
+            E(f"glossary['{k}'] must be an object {{g, d}}")
+        elif not val.get("g") or not val.get("d"):
             E(f"glossary['{k}'] needs g and d")
     if not gl:
         W("glossary is empty: terms will have no tooltips")
@@ -244,17 +358,17 @@ def validate(a, base="."):
 
 
 def audit_date(a):
-    tg = a.get("target") or {}
+    tg = a.get("target") if isinstance(a.get("target"), dict) else {}
     for v in (tg.get("audited"), tg.get("date")):
-        if isinstance(v, str) and DATE.match(v):
-            return v
+        d = parse_date(v)
+        if d:
+            return d
     return None
 
 
 def validate_core(a):
     """Optional fields shared by the audit family (core v2): skill, launch, prev,
     decisions, attachments, next_audit, source metadata, depends, glossary aliases."""
-    import datetime
     err, warn = [], []
     E, W = err.append, warn.append
     if "skill" in a and a["skill"] != "qa-audit":
@@ -267,64 +381,98 @@ def validate_core(a):
             E("launch.blockers must be a list of strings")
         elif ln["ready"] is False and not ln.get("blockers"):
             W("launch.ready is false but launch.blockers is empty: say what blocks the launch")
-    for i, p in enumerate(a.get("prev") or []):
+        if isinstance(ln, dict) and ln.get("baseline") is not None and not isinstance(ln["baseline"], str):
+            E("launch.baseline must be a URL string")
+        st = a.get("suite") if isinstance(a.get("suite"), dict) else None
+        if isinstance(ln, dict) and st:
+            # launch mode: the suite runs on the candidate and compares with the live site
+            if isinstance(ln.get("candidate"), str) and host(st.get("baseURL")) != host(ln["candidate"]):
+                W(f"suite.baseURL ({st.get('baseURL')}) is not launch.candidate ({ln['candidate']}): in launch mode the tests run on the candidate")
+            if isinstance(ln.get("baseline"), str):
+                if not st.get("baseline"):
+                    W(f"launch.baseline is set but suite.baseline is not: add \"baseline\": \"{ln['baseline']}\" so every check also runs on the live site")
+                elif host(st.get("baseline")) != host(ln["baseline"]):
+                    W(f"suite.baseline ({st.get('baseline')}) is not launch.baseline ({ln['baseline']})")
+    for i, p in objs(a, "prev", E):
         if not p.get("id") or not p.get("t"):
             E(f"prev[{i}] needs id and t")
         if p.get("st") not in PREV_ST:
             E(f"prev[{i}].st must be one of {', '.join(sorted(PREV_ST))}")
-    dec = a.get("decisions") or []
+    dec = [d for _, d in objs(a, "decisions", E)]
     for i, d in enumerate(dec):
         if not d.get("id") or not d.get("what"):
             E(f"decisions[{i}] needs id and what")
-    ids = [d["id"] for d in dec if d.get("id")]
+    ids = [d["id"] for d in dec if isinstance(d.get("id"), str) and d.get("id")]
+    detail = a.get("detail") if isinstance(a.get("detail"), dict) else {}
+    bugs = [b for b in a.get("bugs") if isinstance(b, dict)] if isinstance(a.get("bugs"), list) else []
     if ids:
-        detail = a.get("detail") or {}
-        for n, b in enumerate(a.get("bugs") or [], 1):
-            blob = json.dumps([b.get("t"), detail.get(str(n), {}).get("fix")], ensure_ascii=False)
+        for n, b in enumerate(bugs, 1):
+            d = detail.get(str(n))
+            blob = json.dumps([b.get("t"), d.get("fix") if isinstance(d, dict) else None], ensure_ascii=False)
             for did in ids:
                 if re.search(r"(?<![\w-])" + re.escape(did) + r"(?![\w-])", blob):
                     W(f"bug #{n} mentions decided item {did}: do not re-propose what the owner decided")
-    for i, at in enumerate(a.get("attachments") or []):
+    for i, at in objs(a, "attachments", E):
         if not at.get("name") or not at.get("path"):
             E(f"attachments[{i}] needs name and path")
+        elif not isinstance(at["path"], str):
+            E(f"attachments[{i}].path must be a string")
+        elif not re.match(r"^https?:", at["path"]) and unsafe_path(at["path"]):
+            E(f"attachments[{i}].path '{at['path']}' leaves the audit folder (absolute or ..): use a path under the audit.json folder")
         if at.get("rows") is not None and not isinstance(at["rows"], int):
             E(f"attachments[{i}].rows must be a whole number or null")
+    tg = a.get("target") if isinstance(a.get("target"), dict) else {}
+    if tg.get("audited") is not None and not parse_date(tg["audited"]):
+        E("target.audited must be a real date YYYY-MM-DD")
     na = a.get("next_audit")
-    if na is not None and not (isinstance(na, str) and DATE.match(na)):
-        E("next_audit must be a date YYYY-MM-DD")
+    if na is not None and not parse_date(na):
+        E("next_audit must be a real date YYYY-MM-DD")
     when = audit_date(a)
     seen = set()
-    for i, s in enumerate(a.get("sources") or []):
+    for i, s in objs(a, "sources", lambda m: None):
         p = f"sources[{i}]"
         if s.get("id"):
-            if s["id"] in seen:
+            if not isinstance(s["id"], str):
+                E(f"{p}.id must be a string")
+            elif s["id"] in seen:
                 E(f"{p}.id '{s['id']}' is used twice")
-            seen.add(s["id"])
+            seen.add(key(s["id"]))
         if s.get("url") and CRED.search(str(s["url"])):
             E(f"{p}.url carries a credential-like parameter (key=, token=…): remove it, keys stay in env vars")
         if s.get("via") and s["via"] not in VIA:
             E(f"{p}.via must be one of {', '.join(sorted(VIA))}")
         if s.get("date"):
-            if not DATE.match(str(s["date"])):
-                E(f"{p}.date must be YYYY-MM-DD")
+            sd = parse_date(s["date"])
+            if not sd:
+                E(f"{p}.date must be a real date YYYY-MM-DD")
             elif when:
-                age = (datetime.date.fromisoformat(when) - datetime.date.fromisoformat(s["date"])).days
+                age = (when - sd).days
                 if age > 14:
                     W(f"{p} is {age} days older than the audit date: re-fetch it or say why it is still valid")
         if len(str(s.get("note") or "")) > 80:
             W(f"{p}.note is longer than 80 characters: keep source notes short")
-    for k, d in (a.get("detail") or {}).items():
-        for j, dep in enumerate(d.get("depends") or []):
+    for k, d in detail.items():
+        if not isinstance(d, dict):
+            continue
+        deps = d.get("depends") or []
+        if not isinstance(deps, list):
+            E(f"detail[\"{k}\"].depends must be a list of task ids")
+            deps = []
+        for j, dep in enumerate(deps):
             if isinstance(dep, int):
                 W(f"detail[\"{k}\"].depends[{j}] is a number: write \"BUG-{dep:02d}\" (build_handoff converts it)")
             elif not isinstance(dep, str) or not TASK_ID.match(dep):
                 E(f"detail[\"{k}\"].depends[{j}] must be a task id like \"BUG-02\"")
-            elif not 1 <= int(dep[4:]) <= len(a.get("bugs") or []):
+            elif not 1 <= int(dep[4:]) <= len(a.get("bugs") if isinstance(a.get("bugs"), list) else []):
                 E(f"detail[\"{k}\"].depends[{j}] '{dep}' does not match any bug")
-    for k, g in (a.get("glossary") or {}).items():
-        if "aliases" in g and not (isinstance(g["aliases"], list) and all(isinstance(x, str) for x in g["aliases"])):
+    gl = a.get("glossary") if isinstance(a.get("glossary"), dict) else {}
+    for k, g in gl.items():
+        if not isinstance(g, dict) or "aliases" not in g:
+            continue
+        if not (isinstance(g["aliases"], list) and all(isinstance(x, str) for x in g["aliases"])):
             E(f"glossary['{k}'].aliases must be a list of strings")
-    bugs = a.get("bugs") or []
+        elif any(not x.strip() for x in g["aliases"]):
+            E(f"glossary['{k}'].aliases has an empty alias")
     for i, b in enumerate(bugs):
         if "verified" in b and not isinstance(b["verified"], bool):
             E(f"bugs[{i}].verified must be true or false")
@@ -335,8 +483,9 @@ def validate_core(a):
             W(f"bug #{i} has the same title as #{titles[t]}: merge repeats of one error into one bug (list the pages in where/evidence)")
         titles.setdefault(t, i)
     order = top3(a)
+    allb = a.get("bugs") if isinstance(a.get("bugs"), list) else []
     if len(order) > 3:
-        third, fourth = bugs[order[2] - 1], bugs[order[3] - 1]
+        third, fourth = allb[order[2] - 1], allb[order[3] - 1]
         if rank(third) == rank(fourth):
             W(f"rank 3 is a tie: bug #{order[2]} and #{order[3]} have the same severity and ICE {ice(third)}; adjust one score")
     return err, warn
@@ -345,57 +494,84 @@ def validate_core(a):
 def validate_suite(s):
     err, warn = [], []
     E, W = err.append, warn.append
+    if not isinstance(s, dict):
+        return ["suite must be an object {baseURL, checks}"], []
+    try:
+        _suite(s, E, W)
+    except Exception as e:  # last resort, see validate()
+        E(f"malformed suite stopped the check ({type(e).__name__}: {e})")
+    return err, warn
+
+
+def _suite(s, E, W):
     if not str(s.get("baseURL", "")).startswith("http"):
         E("suite.baseURL must be an http(s) URL")
     ids = set()
-    for i, c in enumerate(s.get("checks") or []):
+    for i, c in objs(s, "checks", E, "suite.checks"):
         p = f"suite.checks[{i}] ({c.get('id')})"
-        if not c.get("id"):
-            E(f"{p} needs an id")
-        if c.get("id") in ids:
+        if not c.get("id") or not isinstance(c.get("id"), str):
+            E(f"{p} needs an id (string)")
+        elif c["id"] in ids:
             E(f"{p} id is used twice")
-        ids.add(c.get("id"))
+        ids.add(c.get("id") if isinstance(c.get("id"), str) else None)
         if c.get("type") not in SUITE_TYPES:
             E(f"{p}.type '{c.get('type')}' is not supported ({', '.join(sorted(SUITE_TYPES))})")
+        for need in SUITE_REQ.get(c.get("type"), []):
+            alts = need if isinstance(need, tuple) else (need,)
+            if not any(c.get(k) not in (None, "", [], {}) for k in alts):
+                E(f"{p} ({c.get('type')}) needs {' or '.join(alts)}")
         if c.get("submit") or "submit" in str(c.get("click", "")).lower():
             E(f"{p} would submit a form: tests must stop before submit")
-        if c.get("type") in ("click_event", "form_event") and not c.get("event"):
-            E(f"{p} needs event (the GA4 event name expected)")
-        if c.get("type") in ("text", "no_text") and not (c.get("text") or c.get("pattern")):
-            E(f"{p} needs text or pattern")
-        if c.get("type") == "tag_present" and not c.get("ids"):
-            E(f"{p} needs ids (e.g. [\"GTM-XXXX\"])")
-        if c.get("type") == "robots_disallow" and not (c.get("agent") and (c.get("disallowed") or c.get("allowed"))):
-            E(f"{p} needs agent and disallowed/allowed paths")
-        if c.get("type") in ("redirect", "redirect_hop") and not (c.get("from") and c.get("to")):
-            E(f"{p} needs from and to")
-        if c.get("type") == "consent" and not (c.get("banner") or c.get("default")):
-            E(f"{p} needs banner (selector) or default (expected gtag consent defaults)")
+        if c.get("type") == "tag_present" and c.get("ids") and not (isinstance(c["ids"], list) and all(isinstance(x, str) and x for x in c["ids"])):
+            E(f"{p}.ids must be a list of ids (e.g. [\"GTM-XXXX\"])")
+        for k in ("disallowed", "allowed", "viewports", "required", "expect", "dismiss"):
+            if c.get(k) is not None and not isinstance(c[k], list):
+                E(f"{p}.{k} must be a list")
         if c.get("type") == "consent" and c.get("ids") and not c.get("accept"):
             E(f"{p} lists ids that load after consent but has no accept selector")
         if c.get("type") == "form_event" and c.get("detail") not in (None, "formdata") and not isinstance(c.get("detail"), dict):
             E(f"{p}.detail must be an object or \"formdata\"")
-        for j, k in enumerate(c.get("knownIssues") or []):
+        ki = c.get("knownIssues") or []
+        if not isinstance(ki, list):
+            E(f"{p}.knownIssues must be a list")
+            ki = []
+        for j, k in enumerate(ki):
             if not isinstance(k, dict) or not k.get("match"):
                 E(f"{p}.knownIssues[{j}] needs match (regex) and a reason")
+            else:
+                regexes(E, f"{p}.knownIssues[{j}].match", [k["match"]])
         for k in ("allow", "ignoreUrls"):
-            for rx in c.get(k) or []:
-                try:
-                    re.compile(rx)
-                except re.error:
-                    E(f"{p}.{k} '{rx}' is not a valid regex")
+            regexes(E, f"{p}.{k}", c.get(k))
+        if c.get("endpoint") is not None:
+            regexes(E, f"{p}.endpoint", [c["endpoint"]])
     if not s.get("checks"):
         E("suite.checks is empty")
     if s.get("baseline") and not str(s["baseline"]).startswith("http"):
         E("suite.baseline must be an http(s) URL")
-    for rx in s.get("block") or []:
+    for k in ("block", "allowWrite", "ignoreUrls"):
+        regexes(E, f"suite.{k}", s.get(k))
+    d = s.get("delayMs")
+    if d is not None and (not isinstance(d, (int, float)) or isinstance(d, bool)):
+        E("suite.delayMs must be a number (milliseconds)")
+    elif (d or 0) < 500:
+        W("suite.delayMs below 500: many hosts block fast crawlers (429, captcha); keep 1000+")
+
+
+def regexes(E, name, v):
+    """Each item must be a string that compiles as a regex (JS and Python agree on the common subset)."""
+    if v is None:
+        return
+    if not isinstance(v, list):
+        E(f"{name} must be a list of regexes")
+        return
+    for rx in v:
+        if not isinstance(rx, str):
+            E(f"{name} item {rx!r} must be a string")
+            continue
         try:
             re.compile(rx)
         except re.error:
-            E(f"suite.block '{rx}' is not a valid regex")
-    if (s.get("delayMs") or 0) < 500:
-        W("suite.delayMs below 500: many hosts block fast crawlers (429, captcha); keep 1000+")
-    return err, warn
+            E(f"{name} '{rx}' is not a valid regex")
 
 
 def main():
@@ -418,6 +594,8 @@ def main():
     if "--top3" in sys.argv and isinstance(a, dict):
         for n in top3(a)[:3]:
             b = a["bugs"][n - 1]
+            if not isinstance(b, dict):
+                continue
             print(f"[TOP3] BUG-{n:02d} {b.get('sev')} ICE {ice(b)}: {b.get('t')}")
     print("OK" if not err else f"{len(err)} error(s)")
     return 1 if err else 0

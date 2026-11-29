@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Late overflow</title></head>
+<body><main>A widget that widens the page shortly after load.</main>
+<script>addEventListener('load',()=>setTimeout(()=>{const d=document.createElement('div');d.style.cssText='width:900px;height:20px;background:#ccc';document.body.appendChild(d)},700));</script>
+</body></html>

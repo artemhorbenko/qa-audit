@@ -16,7 +16,7 @@ npx playwright show-report qa-report
 
 Run it after every deploy. A failing check names what broke; screenshots and traces of failures are in `test-results/`. The summary at the end (also `qa-results.json`) shows pass / warn / fail / nc / flaky per check; `warn` = a failure listed in the check's `knownIssues`.
 
-**Safety.** The tests never submit forms, payments or messages. Form checks read the fields and fire a synthetic "sent" event in the browser to see whether analytics reacts. Analytics hits are answered locally (204); form backends, schedulers and error reporters are aborted (`block` in `qa-suite.json` adds more). Any other POST the page sends is listed under the test as `sent`.
+**Safety.** The tests never submit forms, payments or messages. Form checks read the fields and fire a synthetic "sent" event in the browser to see whether analytics reacts. Analytics hits are answered locally (204); form backends, schedulers and error reporters are aborted (`block` in `qa-suite.json` adds more), and so is every other POST, PUT, PATCH or DELETE unless its URL matches `allowWrite` (empty by default). Stopped requests are listed under the test as `blocked`, allowed writes as `sent`.
 
 **Politeness.** Requests go one at a time with `delayMs` between them (default 1500 ms). If the host answers 429/503 or shows a captcha, the check is skipped as "not checked" instead of failing; raise `delayMs` or allowlist the runner's IP. Never solve captchas automatically.
 

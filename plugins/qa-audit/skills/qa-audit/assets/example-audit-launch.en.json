@@ -859,7 +859,8 @@
   }
  ],
  "suite": {
-  "baseURL": "https://harbourline.example",
+  "baseURL": "https://new.harbourline.example",
+  "baseline": "https://harbourline.example",
   "locale": "en-GB",
   "delayMs": 1500,
   "checks": [
