@@ -12,6 +12,8 @@ Check what this session can reach before testing: search the tool list (ToolSear
 
 Confidence = average of ok 1, demo 0.6, no 0.
 
+Each source may also carry `id` (cite it from KPIs), `url` (never with a key or token), `date` (YYYY-MM-DD), `period` (`2026-08-28..2026-11-27`) and `via`: `opened` (you fetched it), `api`, `export`, `snippet`, `snapshot` (cannot be re-fetched later), `lab` (local Lighthouse). The validator warns when a source is more than 14 days older than the audit date.
+
 ## Browser (the main tool)
 
 - **Claude in Chrome** (the user's Chrome, signed in), the built-in browser, or a cloud browser. Read the DOM with JavaScript, read console messages and network requests, take screenshots with `save_to_disk` and copy them into `shots/`.
