@@ -13,14 +13,18 @@ page      JSON per URL: final status, manual redirect chain, title, meta descrip
           CMS hints (WordPress theme, plugins, Polylang/WPML markers) and a script-language
           signal (Ukrainian/Russian/Latin letter counts in visible text and in the title).
 crawl     Every <loc> of a sitemap (sitemap indexes and .gz followed), one JSON line per
-          URL. Resumable: URLs already in --out are skipped. Stops on the first 429 or
-          captcha / "security check" page and says so (exit code 3).
+          URL. Resumable: URLs already in --out are skipped (errors, redirect loops and
+          walls are retried next run). Stops on the first 429 or challenge page, also when
+          a sitemap itself is walled (exit code 3). Unreachable child sitemaps are skipped.
 ua-check  Status + title of one URL for desktop Chrome, HeadlessChrome, Googlebot and the
-          AI search bots, to spot user-agent based bot walls.
+          AI search bots, to spot user-agent based bot walls. Exit 3 if any agent hits a
+          challenge, 1 if every request failed, else 0.
 
 Rules built in: at most 1 request per second by default (--rate), a real desktop Chrome
 User-Agent by default (--ua), redirects are never followed automatically (each hop is
-recorded), non-ASCII paths are percent-encoded, one retry on a network error, timeouts.
+recorded; a loop or more than 10 hops is an error), non-ASCII paths are percent-encoded,
+one retry on a network error (paced like every other request), timeouts. A "security check" /
+"access denied" title on a normal 200 page is a warning (`wall_warning`), not a stop.
 The script never solves captchas, never sends forms and never takes credentials.
 
 Exit codes: 0 done, 1 bad input or every request failed, 3 stopped at a bot wall.
@@ -58,14 +62,22 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_HOPS = 10
 NET_ERRORS = (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError)
 
-# Title markers are strong on their own; body markers only count on an error status or a
-# near-empty page, because normal pages embed reCAPTCHA/Turnstile widgets in forms.
-TITLE_MARKERS = ("captcha", "security check", "just a moment", "attention required", "access denied",
-                 "verify you are human", "are you a robot", "перевірка безпеки", "проверка безопасности",
-                 "ddos-guard", "bot verification")
-BODY_STRONG = ("cf-chl-", "challenge-platform", "/cdn-cgi/challenge", "ddos-guard", "перевірка безпеки",
+# What stops a crawl (never solve, never retry faster):
+#  - HTTP 429;
+#  - provider challenge markup anywhere (Cloudflare cf_chl / Turnstile challenge page, DDoS-Guard);
+#  - provider challenge titles ("Just a moment", "Attention required", "verify you are human" …);
+#  - generic titles ("access denied", "security check", "captcha" …) or body markers only on
+#    403/429/503 or a near-empty page. On a 200 page with a real body they are a warning, because
+#    normal pages say "access denied" in an article or embed reCAPTCHA/Turnstile widgets in forms.
+PROVIDER_MARKUP = ("cf_chl_", "cf-chl-", "window._cf_chl_opt", "ddos-guard")
+TITLE_STRONG = ("just a moment", "attention required", "verify you are human", "are you a robot",
+                "ddos-guard", "bot verification", "one more step")
+TITLE_MARKERS = ("captcha", "security check", "access denied", "перевірка безпеки", "проверка безопасности")
+WALL_STATUS = (403, 429, 503)
+SUBSTANTIAL = 2000  # visible characters: a real page, not a challenge stub
+BODY_STRONG = ("challenge-platform", "/cdn-cgi/challenge", "перевірка безпеки",
                "проверка безопасности", "verify you are human", "security check")
-BODY_WEAK = ("captcha",)
+BODY_WEAK = ("captcha", "cf-turnstile", "g-recaptcha", "h-captcha")
 
 UK_ONLY = set("іїєґІЇЄҐ")
 RU_ONLY = set("ыэъёЫЭЪЁ")
@@ -145,8 +157,10 @@ def fetch_once(url, ua, timeout):
     return resp.status if hasattr(resp, "status") else resp.code, headers, _decode_body(raw, headers.get("Content-Encoding"))
 
 
-def fetch(url, ua, timeout, retries=1):
+def fetch(url, ua, timeout, pacer, retries=1):
+    """GET with one retry on a network error; every attempt waits for the pacer."""
     for attempt in range(retries + 1):
+        pacer.wait()
         try:
             return fetch_once(url, ua, timeout)
         except NET_ERRORS as e:
@@ -170,11 +184,13 @@ class Pacer:
 
 
 def get_chain(url, ua, timeout, pacer):
-    """Follow redirects by hand. Returns (chain, final_status, headers, body, final_url)."""
+    """Follow redirects by hand. Returns (chain, final_status, headers, body, final_url).
+
+    A redirect loop or more than MAX_HOPS hops ends the chain with a hop that has a "note";
+    redirect_problem(chain) returns it."""
     chain, cur = [], encode_url(url)
     for _ in range(MAX_HOPS + 1):
-        pacer.wait()
-        status, headers, body = fetch(cur, ua, timeout)
+        status, headers, body = fetch(cur, ua, timeout, pacer)
         loc = headers.get("Location")
         if 300 <= status < 400 and loc:
             nxt = encode_url(urllib.parse.urljoin(cur, loc))
@@ -187,6 +203,10 @@ def get_chain(url, ua, timeout, pacer):
         return chain, status, headers, body, cur
     chain.append({"url": cur, "status": None, "note": f"more than {MAX_HOPS} hops"})
     return chain, None, {}, b"", cur
+
+
+def redirect_problem(chain):
+    return chain[-1].get("note") if chain and chain[-1].get("note") else None
 
 
 def to_text(body, headers):
@@ -327,21 +347,37 @@ def jsonld_types(raws):
 
 
 def detect_challenge(status, title, body_text, visible_len):
+    """Returns (stop_reason or None, warning or None)."""
     t = (title or "").lower()
+    low = (body_text or "").lower()
+    wall_status = status in WALL_STATUS
+    thin = visible_len < SUBSTANTIAL
     if status == 429:
-        return "HTTP 429 (rate limited)"
+        return "HTTP 429 (rate limited)", None
+    for m in PROVIDER_MARKUP:
+        if m in low:
+            return f"challenge markup '{m}'" + (f" (HTTP {status})" if status != 200 else ""), None
+    for m in TITLE_STRONG:
+        if m in t:
+            return f"title contains '{m}'", None
+    if "cf-turnstile" in low and (wall_status or thin) and "<form" in low:
+        return "Turnstile challenge form", None
+    warning = None
     for m in TITLE_MARKERS:
         if m in t:
-            return f"title contains '{m}'"
-    low = body_text.lower()
+            if wall_status or thin:
+                return f"title contains '{m}'", None
+            warning = f"title contains '{m}' on an HTTP {status} page with {visible_len} visible characters: " \
+                      "not treated as a wall; check it by eye"
+            break
     for m in BODY_STRONG:
-        if m in low and (status in (403, 503) or visible_len < 2000):
-            return f"page contains '{m}'"
-    if status in (403, 503) or visible_len < 400:
+        if m in low and (wall_status or thin):
+            return f"page contains '{m}'", None
+    if wall_status or visible_len < 400:
         for m in BODY_WEAK:
             if m in low:
-                return f"HTTP {status} page mentions '{m}'"
-    return None
+                return f"HTTP {status} page mentions '{m}'", None
+    return None, warning
 
 
 def page_facts(url, ua, timeout, pacer, save_html=None):
@@ -354,6 +390,11 @@ def page_facts(url, ua, timeout, pacer, save_html=None):
         return rec
     except NET_ERRORS as e:
         rec["error"] = f"network error after one retry: {e}"
+        return rec
+    problem = redirect_problem(chain)
+    if problem:
+        rec.update(redirects=chain, final_url=final, status=status, challenge=None,
+                   error=f"{problem}; not marked done, fix the redirects and re-run")
         return rec
     rec.update(status=status, final_url=final, redirects=chain, content_type=headers.get("Content-Type") if headers else None,
                x_robots_tag=headers.get("X-Robots-Tag") if headers else None, bytes=len(body))
@@ -386,7 +427,9 @@ def page_facts(url, ua, timeout, pacer, save_html=None):
                   "wpml": "wpml" in low}
     rec["script_lang"] = {"text": lang_signal(visible), "title": lang_signal(f["title"] or "")}
     rec["visible_chars"] = len(visible)
-    rec["challenge"] = detect_challenge(status, f["title"], html, len(visible))
+    rec["challenge"], warning = detect_challenge(status, f["title"], html, len(visible))
+    if warning:
+        rec["wall_warning"] = warning
     rec["elapsed_ms"] = int((time.time() - started) * 1000)
     if save_html:
         os.makedirs(save_html, exist_ok=True)
@@ -400,16 +443,43 @@ def page_facts(url, ua, timeout, pacer, save_html=None):
 
 # ---------------- sitemap ----------------
 
+class BotWall(Exception):
+    """A bot wall on a sitemap: stops the whole crawl (exit 3)."""
+
+    def __init__(self, url, reason):
+        super().__init__(f"{url}: {reason}")
+        self.url, self.reason = url, reason
+
+
 def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0):
+    """Every <loc> under a sitemap or sitemap index. Children that fail are skipped with a
+    warning; a bot wall raises BotWall (it propagates through the recursion)."""
     seen = seen if seen is not None else set()
     if url in seen or depth > 4:
         return []
     seen.add(url)
-    chain, status, headers, body, final = get_chain(url, ua, timeout, pacer)
+    try:
+        chain, status, headers, body, final = get_chain(url, ua, timeout, pacer)
+    except ValueError as e:
+        print(f"[WARN] sitemap {url}: {e}; skipped", file=sys.stderr)
+        return []
+    except NET_ERRORS as e:
+        print(f"[WARN] sitemap {url}: network error after one retry ({e}); skipped", file=sys.stderr)
+        return []
+    problem = redirect_problem(chain)
+    if problem:
+        print(f"[WARN] sitemap {url}: {problem}; skipped", file=sys.stderr)
+        return []
+    body = _decode_body(body, None)  # .xml.gz served as a file
+    text = to_text(body, headers)
+    m = re.search(r"<title[^>]*>(.*?)</title>", text[:20000], re.I | re.S)
+    visible = re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text))
+    wall, _ = detect_challenge(status, m.group(1).strip() if m else None, text, len(" ".join(visible.split())))
+    if wall and status != 200 or wall and not text.lstrip().startswith(("<?xml", "<urlset", "<sitemapindex")):
+        raise BotWall(url, wall)
     if status != 200:
         print(f"[WARN] sitemap {url} answered {status}; skipped", file=sys.stderr)
         return []
-    body = _decode_body(body, None)  # .xml.gz served as a file
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError as e:
@@ -442,7 +512,13 @@ def read_done(path):
 def cmd_crawl(a):
     pacer = Pacer(a.rate)
     if a.sitemap:
-        urls = sitemap_urls(a.sitemap, a.ua, a.timeout, pacer)
+        try:
+            urls = sitemap_urls(a.sitemap, a.ua, a.timeout, pacer)
+        except BotWall as w:
+            print(f"\n[STOP] bot wall on sitemap {w.url}: {w.reason}.\n"
+                  "Do not solve captchas or retry faster. Run `ua-check` on it, wait, and re-run later, "
+                  "or pass the page list with --urls. Record it as an environment note.", file=sys.stderr)
+            return 3
     else:
         with open(a.urls, encoding="utf-8") as fh:
             urls = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
@@ -464,6 +540,8 @@ def cmd_crawl(a):
             key = rec.get("status") if not rec.get("error") else "error"
             stats[key] = stats.get(key, 0) + 1
             ok += not rec.get("error")
+            if rec.get("wall_warning"):
+                print(f"[WARN] {u}: {rec['wall_warning']}", file=sys.stderr)
             if rec.get("challenge"):
                 print(f"\n[STOP] bot wall at {u}: {rec['challenge']}.\n"
                       f"Do not solve captchas or retry faster. Run `ua-check` on this URL, wait, and re-run the same\n"
@@ -486,6 +564,9 @@ def cmd_page(a):
         print(f"wrote {a.out}", file=sys.stderr)
     else:
         print(data)
+    for r in recs:
+        if r.get("wall_warning"):
+            print(f"[WARN] {r['url']}: {r['wall_warning']}", file=sys.stderr)
     walls = [r for r in recs if r.get("challenge")]
     for r in walls:
         print(f"[STOP] bot wall at {r['url']}: {r['challenge']} (run ua-check; never solve captchas)", file=sys.stderr)
@@ -501,7 +582,8 @@ def cmd_ua(a):
         r = page_facts(a.url, ua, a.timeout, pacer)
         rows.append({"agent": name, "status": r.get("status"), "final_url": r.get("final_url"),
                      "redirects": len(r.get("redirects") or []), "title": r.get("title"),
-                     "bytes": r.get("bytes"), "challenge": r.get("challenge"), "error": r.get("error")})
+                     "bytes": r.get("bytes"), "challenge": r.get("challenge"), "error": r.get("error"),
+                     "wall_warning": r.get("wall_warning")})
     if a.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
@@ -514,6 +596,11 @@ def cmd_ua(a):
         print(f"\nNote: these agents get a different answer from desktop Chrome: {', '.join(diff)}. "
               "Record it (environment note, or a finding if real users, Googlebot or AI search bots are blocked).",
               file=sys.stderr)
+    if any(r["challenge"] for r in rows):
+        return 3
+    if all(r["error"] for r in rows):
+        print("[ERROR] every request failed", file=sys.stderr)
+        return 1
     return 0
 
 

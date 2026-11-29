@@ -6,15 +6,18 @@ Usage:
   python claims.py --check claims.md              read it back; exit 1 if a top-3 claim is
                                                   unresolved or rejected
 
-A claim is any text field that contains a digit or a quotation, plus every KPI, leak,
-funnel and check value. Each line carries its JSON path, the cited source (the nearest
+A claim is any text field that contains a digit or a quotation (flagged "has: digits, quote"),
+every populated teardown cell text (criteria[].cells[*].t), win/lose `d` and evidence line
+(detail.*.evidence[].t / evid[].t), plus every KPI, leak, funnel and check value. Each line carries its JSON path, the cited source (the nearest
 `src` / `s` / `source` field, resolved against `sources[]` by id or name) and a status
 for the fact-checker to set:
 
   - [ ] `ops[0].t` [top-3] · Show a price on 3 of 5 pages · Pricing page (2026-11-20) · status: unresolved
 
 Set `status:` to confirmed, rejected or unresolved (a short note may follow, e.g.
-"status: rejected (page says 11, not 12)") and tick the box when done. Top-3 = the three
+"status: rejected (page says 11, not 12)"); the box is cosmetic, only the status counts.
+The file starts with a `<!-- claims-top3: [...] -->` comment listing the top-3 paths: --check
+fails unless every one of them is present, parseable and confirmed. Top-3 = the three
 highest-ICE ops/bugs (ties keep file order), with their `detail` and `plans` entries.
 Standard library only.
 """
@@ -36,7 +39,16 @@ VALUE_LISTS = {"kpis": ("v",), "leaks": ("v", "b"), "funnel": ("n",), "checks": 
 QUOTE = re.compile(r"[\"“”«»„]|(^|\s)'[^']+'")
 DIGIT = re.compile(r"\d")
 TOKEN = re.compile(r"^\{\w+\}")
+# Always claims, with or without digits/quotes: teardown cell texts, win/lose descriptions, evidence lines.
+ALWAYS = re.compile(r"^(criteria\[\d+\]\.cells\.[^.\[]+\.t|(win|lose)\[\d+\]\.d"
+                    r"|detail\.[^.\[]+\.(evidence|evid)\[\d+\]\.t)$")
 LINE = re.compile(r"^- \[( |x|X)\] `([^`]+)`(\s+\[top-3\])?\s+·\s+(.*?)\s+·\s+status:\s*([A-Za-z-]+)(.*)$")
+ITEM = re.compile(r"^\s*- \[[^\]]*\]")  # anything that looks like a checklist line
+HEADER = re.compile(r"^<!--\s*claims-top3:\s*(\[.*\])\s*-->\s*$")
+
+
+# --- shared ranking (identical in claims.py and diff_audit.py; tests check they match) ---
+SEV_ORDER = ("blocker", "critical", "major", "minor", "trivial")
 
 
 def ice(o):
@@ -46,22 +58,39 @@ def ice(o):
         return 0
 
 
-SEV_ORDER = ["blocker", "critical", "major", "minor", "trivial"]
+def rank_order(items):
+    """Indices of `items` in report order, the way each skill's build_handoff ranks them.
 
+    String `sev` (qa-audit bugs): severity (blocker > critical > major > minor > trivial), then ICE, then file order.
+    Numeric `sev` (ux-review / ui-review ops): ICE, then severity (higher first), then file order.
+    Otherwise: ICE, then file order.
+    """
+    items = [x if isinstance(x, dict) else {} for x in items or []]
 
-def rank_key(items, i):
-    """qa-audit ranks bugs by severity first (string sev), every other skill by ICE."""
-    it = items[i]
-    sev = it.get("sev") if isinstance(it, dict) else None
-    s = SEV_ORDER.index(sev) if isinstance(sev, str) and sev in SEV_ORDER else len(SEV_ORDER)
-    return (s, -ice(it), i)
+    def sev_name(x):
+        s = x.get("sev")
+        return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
+
+    def sev_num(x):
+        s = x.get("sev")
+        return s if isinstance(s, (int, float)) and not isinstance(s, bool) else 0
+
+    if any(sev_name(x) for x in items):
+        def key(i):
+            n = sev_name(items[i])
+            return (SEV_ORDER.index(n) if n else len(SEV_ORDER), -ice(items[i]), i)
+    else:
+        def key(i):
+            return (-ice(items[i]), -sev_num(items[i]), i)
+    return sorted(range(len(items)), key=key)
+# --- end shared ranking ---
 
 
 def top3_prefixes(a):
     for name in ("ops", "bugs"):
         items = a.get(name)
         if isinstance(items, list) and items:
-            order = sorted(range(len(items)), key=lambda i: rank_key(items, i))[:3]
+            order = rank_order(items)[:3]
             pre = []
             for i in order:
                 pre += [f"{name}[{i}]", f"detail.{i + 1}", f"plans.{i + 1}"]
@@ -118,8 +147,10 @@ def extract(a):
         elif isinstance(o, str):
             if key in SKIP_KEYS or TOKEN.match(o) or SKIP_PATHS.match(path):
                 return
-            if DIGIT.search(o) or QUOTE.search(o):
-                out.append((path, clean(o), cite(stack, idx)))
+            flags = [f for f, rx in (("digits", DIGIT), ("quote", QUOTE)) if rx.search(o)]
+            if (flags or ALWAYS.match(path)) and o.strip():
+                text = clean(o) + (f" · has: {', '.join(flags)}" if flags else "")
+                out.append((path, text, cite(stack, idx)))
 
     walk(a, "", [], None)
     # values of KPI-like lists, including enum-ish ones skipped above (e.g. checks[].st)
@@ -147,7 +178,8 @@ def write(a, out_path):
     claims = extract(a)
     top = [c for c in claims if is_top(c[0])]
     rest = [c for c in claims if not is_top(c[0])]
-    lines = ["# Claims to fact-check", "",
+    lines = [f"<!-- claims-top3: {json.dumps([p for p, _, _ in top], ensure_ascii=False)} -->",
+             "# Claims to fact-check", "",
              f"{len(claims)} claims ({len(top)} in the top 3). For each line set `status:` to confirmed, rejected "
              "or unresolved, citing the cached source. Unresolved or rejected claims cannot stay in the top 3: "
              "fix or drop them in audit.json, rebuild, and re-run this script.", "",
@@ -168,31 +200,56 @@ def write(a, out_path):
 def check(path):
     counts = {s: 0 for s in STATUSES}
     top = {s: 0 for s in STATUSES}
-    bad, odd = [], 0
-    with open(path, encoding="utf-8") as f:
-        for ln in f:
-            m = LINE.match(ln.rstrip("\n"))
-            if not m:
-                continue
-            st = m.group(5).lower()
-            if st not in STATUSES:
-                odd += 1
-                print(f"[WARN] unknown status '{st}' for `{m.group(2)}`: counted as unresolved")
-                st = "unresolved"
-            counts[st] += 1
-            if m.group(3):
-                top[st] += 1
-                if st != "confirmed":
-                    bad.append((m.group(2), st, m.group(4)))
+    bad, expected, seen, unparsed = [], None, {}, 0
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        print(f"[ERROR] cannot read {path}: {e}")
+        return 1
+    for ln in text.splitlines():
+        h = HEADER.match(ln.strip())
+        if h and expected is None:
+            try:
+                expected = [str(p) for p in json.loads(h.group(1))]
+            except ValueError:
+                print("[ERROR] the claims-top3 header is not valid JSON")
+                return 1
+            continue
+        m = LINE.match(ln.rstrip())
+        if not m:
+            if ITEM.match(ln):
+                unparsed += 1
+                print(f"[WARN] cannot parse checklist line: {clean(ln, 120)}")
+            continue
+        p, st = m.group(2), m.group(5).lower()
+        if st not in STATUSES:
+            print(f"[WARN] unknown status '{st}' for `{p}`: counted as unresolved")
+            st = "unresolved"
+        counts[st] += 1
+        is_top = bool(m.group(3)) or (expected is not None and p in expected)
+        if is_top:
+            top[st] += 1
+            seen[p] = st
+            if st != "confirmed":
+                bad.append(f"top-3 claim {st}: `{p}` · {m.group(4)}")
     total = sum(counts.values())
-    if not total:
+    if not total and not expected:
         print(f"[ERROR] no checklist lines found in {path}")
         return 1
+    if expected is None:
+        print("[WARN] no `<!-- claims-top3: [...] -->` header (old checklist?): only lines tagged [top-3] are gated; "
+              "re-run claims.py audit.json --out to get it")
+    else:
+        for p in expected:
+            if p not in seen:
+                bad.append(f"top-3 claim missing or unparseable: `{p}` (restore the line, don't delete it)")
     print(f"{total} claims: {counts['confirmed']} confirmed, {counts['rejected']} rejected, "
-          f"{counts['unresolved']} unresolved")
-    print(f"top 3: {top['confirmed']} confirmed, {top['rejected']} rejected, {top['unresolved']} unresolved")
-    for p, st, c in bad:
-        print(f"[ERROR] top-3 claim {st}: `{p}` · {c}")
+          f"{counts['unresolved']} unresolved" + (f"; {unparsed} unparseable line(s)" if unparsed else ""))
+    print(f"top 3: {top['confirmed']} confirmed, {top['rejected']} rejected, {top['unresolved']} unresolved"
+          + (f" (expected {len(expected)})" if expected is not None else ""))
+    for b in bad:
+        print(f"[ERROR] {b}")
     if bad:
         print("Fix or drop these in audit.json (or move the item out of the top 3), rebuild, re-run claims.py.")
         return 1

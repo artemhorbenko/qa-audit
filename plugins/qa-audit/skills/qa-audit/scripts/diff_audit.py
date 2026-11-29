@@ -6,10 +6,12 @@ Usage: python diff_audit.py old.json new.json [--md diff.md]
 Works for every skill's schema (fields that are missing are skipped):
   - KPI values (kpis[], matched by key or label), leaks/funnel values, checks status/value
   - lens / area scores (lenses[], areas[]: s, pass/fail/warn)
-  - ranked items (ops[] or bugs[]): added, removed, moved in ICE rank
+  - ranked items (ops[] or bugs[]): added, removed, moved in report rank (the skills' order:
+    qa bugs by severity then ICE; ux/ui ops by ICE then numeric sev; others by ICE; ties keep file order)
     (matched by `key` when both sides have one, else by `id`, else by title similarity)
   - teardown cells (criteria[].cells[product].v / .t), criteria and products added/removed
-  - a ready-to-paste `prev` array for the new audit.json (st: open/new/fixed — check each one)
+  - a ready-to-paste `prev` array for the new audit.json (st: open/new/fixed — check each one;
+    unique ids from `key`, then `id`, else positional with a warning; no `src`)
 
 Markdown goes to stdout, or to --md. Standard library only. Exit 1 on unreadable input.
 """
@@ -29,17 +31,48 @@ def norm(s):
     return " ".join(s.split())
 
 
+# --- shared ranking (identical in claims.py and diff_audit.py; tests check they match) ---
+SEV_ORDER = ("blocker", "critical", "major", "minor", "trivial")
+
+
 def ice(o):
     try:
         return int(o.get("I", 0)) * int(o.get("C", 0)) * int(o.get("E", 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError):
         return 0
 
 
+def rank_order(items):
+    """Indices of `items` in report order, the way each skill's build_handoff ranks them.
+
+    String `sev` (qa-audit bugs): severity (blocker > critical > major > minor > trivial), then ICE, then file order.
+    Numeric `sev` (ux-review / ui-review ops): ICE, then severity (higher first), then file order.
+    Otherwise: ICE, then file order.
+    """
+    items = [x if isinstance(x, dict) else {} for x in items or []]
+
+    def sev_name(x):
+        s = x.get("sev")
+        return s.lower() if isinstance(s, str) and s.lower() in SEV_ORDER else None
+
+    def sev_num(x):
+        s = x.get("sev")
+        return s if isinstance(s, (int, float)) and not isinstance(s, bool) else 0
+
+    if any(sev_name(x) for x in items):
+        def key(i):
+            n = sev_name(items[i])
+            return (SEV_ORDER.index(n) if n else len(SEV_ORDER), -ice(items[i]), i)
+    else:
+        def key(i):
+            return (-ice(items[i]), -sev_num(items[i]), i)
+    return sorted(range(len(items)), key=key)
+# --- end shared ranking ---
+
+
 def ranked(items):
-    """[(rank, index1, item)] sorted like build_handoff: ICE desc, then original order."""
-    order = sorted(range(len(items)), key=lambda i: (-ice(items[i]), i))
-    return {i: r + 1 for r, i in enumerate(order)}
+    """{index: rank (1-based)} in the skill's report order (see rank_order)."""
+    return {i: r + 1 for r, i in enumerate(rank_order(items))}
 
 
 def item_list(a):
@@ -172,25 +205,43 @@ def diff_cells(old, new):
     return res + [""]
 
 
-def prev_suggestion(name, old_items, new_items, pairs, gone, fresh, old_rank, new_rank, src):
+def prev_suggestion(name, old_items, new_items, pairs, gone, fresh, old_rank, new_rank):
+    """Rows for the new audit.json's `prev`. Returns (rows, positional_ids).
+
+    Every row has a unique non-empty id and t and no `src` (validators check src against the
+    new file's sources[]; add one by hand if you want it). Ids prefer `key`, then `id`; the
+    positional fallback (T01, BUG-02 …) is listed in positional_ids because it does not map
+    reliably between runs.
+    """
     prefix = {"ops": "T", "bugs": "BUG-"}.get(name, "X")
-    out = []
+    out, used, positional = [], set(), []
 
-    def pid(it, idx):
-        return it.get("key") or it.get("id") or f"{prefix}{idx + 1:02d}"
+    def pid(cands, idx, where):
+        base = next((str(c) for c in cands if c not in (None, "")), None)
+        if base is None:
+            base = f"{prefix}{idx + 1:02d}" if where == "new" else f"old-{prefix}{idx + 1:02d}"
+            positional.append(base)
+        uid, n = base, 2
+        while uid in used:
+            uid, n = f"{base}-{n}", n + 1
+        used.add(uid)
+        return uid
 
-    for i, j, how in sorted(pairs):
+    def title(it):
+        return str(it.get("t") or it.get("key") or it.get("id") or "(untitled)")
+
+    for i, j, how in sorted(pairs, key=lambda p: new_rank[p[1]]):
+        o, n = old_items[i], new_items[j]
+        out.append({"id": pid((n.get("key"), o.get("key"), n.get("id"), o.get("id")), j, "new"), "t": title(n),
+                    "st": "open", "note": f"still listed: rank {old_rank[i]} → {new_rank[j]}"})
+    for i in sorted(gone, key=old_rank.get):
         o = old_items[i]
-        out.append({"id": pid(o, i), "t": o.get("t"), "st": "open",
-                    "note": f"still listed: rank {old_rank[i]} → {new_rank[j]}", "src": src})
-    for i in gone:
-        o = old_items[i]
-        out.append({"id": pid(o, i), "t": o.get("t"), "st": "fixed",
-                    "note": "CHECK: not in the new list — fixed, partial, na or decided?", "src": src})
-    for j in fresh:
+        out.append({"id": pid((o.get("key"), o.get("id")), i, "old"), "t": title(o), "st": "fixed",
+                    "note": "CHECK: not in the new list — fixed, partial, na or decided?"})
+    for j in sorted(fresh, key=new_rank.get):
         n = new_items[j]
-        out.append({"id": pid(n, j), "t": n.get("t"), "st": "new", "note": "", "src": "this audit"})
-    return out
+        out.append({"id": pid((n.get("key"), n.get("id")), j, "new"), "t": title(n), "st": "new", "note": ""})
+    return out, positional
 
 
 def diff(old, new, old_name="old", new_name="new"):
@@ -213,7 +264,7 @@ def diff(old, new, old_name="old", new_name="new"):
     name, oi = item_list(old)
     name2, ni = item_list(new)
     name = name or name2
-    prev = []
+    prev, positional = [], []
     if oi or ni:
         orank, nrank = ranked(oi), ranked(ni)
         pairs, gone, fresh = match(oi, ni)
@@ -238,12 +289,18 @@ def diff(old, new, old_name="old", new_name="new"):
             md.append("Matched by similar title (confirm these are the same item, or add a stable `key`):")
             md += [f"- {esc(oi[i].get('t'))} ≈ {esc(ni[j].get('t'))} ({how})" for i, j, how in weak]
             md.append("")
-        prev = prev_suggestion(name, oi, ni, pairs, gone, fresh, orank, nrank, os.path.basename(old_name))
+        prev, positional = prev_suggestion(name, oi, ni, pairs, gone, fresh, orank, nrank)
     if old.get("prev"):
         md += [f"Note: the old file already had {len(old['prev'])} `prev` rows; carry any still-open ones.", ""]
     md += ["## Suggested `prev` for the new audit.json", "",
-           "Review every `st` (fixed | partial | open | new | na | decided) before pasting.", "",
-           "```json", json.dumps(prev, ensure_ascii=False, indent=2), "```", ""]
+           "Review every `st` (fixed | partial | open | new | na | decided) before pasting.",
+           f"TODO: rows carry no `src`; to cite the previous run, add it to sources[] (e.g. "
+           f"{os.path.basename(old_name)}) and set `src` to that id.", ""]
+    if positional:
+        md += [f"[WARN] {len(positional)} row(s) use positional ids ({', '.join(positional[:6])}"
+               f"{' …' if len(positional) > 6 else ''}): the items have no `key` or `id`, so the mapping "
+               "between runs is unreliable. Give findings a stable `key` in both runs.", ""]
+    md += ["```json", json.dumps(prev, ensure_ascii=False, indent=2), "```", ""]
     return "\n".join(md)
 
 

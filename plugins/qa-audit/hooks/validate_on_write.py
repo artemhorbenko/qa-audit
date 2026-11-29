@@ -8,7 +8,8 @@ file. Never blocks and never fails: it always exits 0, whatever goes wrong.
 
 The same file ships in every plugin of the audit family. When several of them are
 installed, each hook fires on the same write, so a hook stays silent when the audit.json
-clearly belongs to another skill (top-level "skill" field, or the schema's own keys).
+clearly belongs to another skill of the family (top-level "skill" naming one of FAMILY,
+or the schema's own keys). An unrecognized "skill" value is validated here, with a warning.
 Standard library only.
 """
 import glob
@@ -18,6 +19,7 @@ import subprocess
 import sys
 
 MAX_CHARS = 6000
+FAMILY = ("product-lens-audit", "seo-audit", "qa-audit", "ui-review", "ux-review", "competitor-teardown")
 # Top-level keys that tell the family's schemas apart (first match wins).
 SIGNATURES = [
     ("competitor-teardown", lambda a: "criteria" in a or "products" in a),
@@ -49,20 +51,24 @@ def plugin_name(root):
 
 
 def owner_of(path):
-    """Which skill wrote this audit.json, or None when it cannot tell."""
+    """(owner, unknown_skill): which family skill wrote this audit.json (None when it cannot
+    tell), and the top-level "skill" value when it is not a family name."""
     try:
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
     except (OSError, ValueError):
-        return None  # broken JSON: every validator should speak up
+        return None, None  # broken JSON: every validator should speak up
     if not isinstance(a, dict):
-        return None
-    if isinstance(a.get("skill"), str):
-        return a["skill"]
+        return None, None
+    skill = a.get("skill")
+    if isinstance(skill, str) and skill.strip() in FAMILY:
+        return skill.strip(), None
+    if skill not in (None, ""):
+        return None, str(skill)  # unknown value: validate here rather than stay silent
     for name, test in SIGNATURES:
         if test(a):
-            return name
-    return None
+            return name, None
+    return None, None
 
 
 def main():
@@ -81,9 +87,11 @@ def main():
         return
     root = plugin_root()
     me = plugin_name(root)
-    owner = owner_of(path)
+    owner, unknown = owner_of(path)
     if me and owner and owner != me:
         return
+    note = (f"\n[WARN] audit.json has \"skill\": \"{unknown[:60]}\", which is not a skill of this family "
+            f"({', '.join(FAMILY)}); validated with the {me or 'plugin'} validator.") if unknown else ""
     validators = sorted(glob.glob(os.path.join(root, "skills", "*", "scripts", "validate_audit.py")))
     if not validators:
         say(f"{me or 'audit'} hook: no skills/*/scripts/validate_audit.py under {root}; run the validator by hand.")
@@ -97,7 +105,7 @@ def main():
         return
     if len(out) > MAX_CHARS:
         out = out[:MAX_CHARS] + "\n… (truncated; run validate_audit.py for the full list)"
-    say(f"validate_audit.py ({me or 'audit'}) on {path}: {verdict}.\n{out}")
+    say(f"validate_audit.py ({me or 'audit'}) on {path}: {verdict}.{note}\n{out}")
 
 
 if __name__ == "__main__":
