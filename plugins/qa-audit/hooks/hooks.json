@@ -1,0 +1,17 @@
+{
+  "description": "Validate audit.json after every write or edit and show the result to Claude (never blocks)",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python); if [ -n \"$P\" ]; then \"$P\" \"${CLAUDE_PLUGIN_ROOT}/hooks/validate_on_write.py\"; elif grep -q 'audit\\.json'; then printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"audit.json changed, but python3 is not installed, so validate_audit.py did not run.\"}}'; fi; exit 0",
+            "timeout": 90
+          }
+        ]
+      }
+    ]
+  }
+}
