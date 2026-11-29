@@ -11,10 +11,10 @@
 /* VOICE work: a QA report read by a site owner and a developer, dense and calm
    IDEA an annual-report spread: the release verdict as headline, one vermilion mass marks what is broken
    PICTURE checks passed vs failed by area as stacked bars; then area radar, user-flow route, impact/effort matrix
-   COLOUR white / black ink, vermilion #ff4a1c for failures and the top 3 fixes, amber for warnings; night on #120d0b
+   COLOUR white / black ink, vermilion #ff4a1c for failures and the top 3 fixes, amber for warnings (fill #d98a00 only next to a label; text and marks #9a5f00, 3:1+ on white); night on #120d0b
    TYPE Sofia Sans Condensed 800 for titles and figures + Sofia Sans for text (both Cyrillic)
    LAYOUT laptop: title + 4 figures across, area bars full width; then two-column bands. phone: everything stacks, tables become cards */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f4efe9);--mute:light-dark(#5d5a57,#b3aca5);--line:light-dark(#e6e2de,#2e2622);--soft:light-dark(#f6f3f0,#1c1512);--red:light-dark(#ff4a1c,#ff6a43);--amber:light-dark(#d98a00,#f2b23a);--ok:light-dark(#111111,#f4efe9)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f4efe9);--mute:light-dark(#5d5a57,#b3aca5);--line:light-dark(#e6e2de,#2e2622);--soft:light-dark(#f6f3f0,#1c1512);--red:light-dark(#ff4a1c,#ff6a43);--amber:light-dark(#d98a00,#f2b23a);--amber-ink:light-dark(#9a5f00,#f2b23a);--ok:light-dark(#111111,#f4efe9)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
@@ -97,8 +97,10 @@ tr.top td:first-child{color:var(--red);font-weight:800}
 .card dt{font-size:13px;color:var(--mute)}
 .card dd{margin:0 0 10px}
 .src{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;font-size:15px;margin-top:12px}
+.src span{overflow-wrap:anywhere;min-width:0}
+.src span small{display:block;font-size:12px;color:var(--mute);font-weight:400}
 .src span:nth-child(even){white-space:nowrap;font-size:13px;font-weight:700}
-.st-ok{color:var(--ink)}.st-demo{color:var(--amber)}.st-no{color:var(--red)}
+.st-ok{color:var(--ink)}.st-demo{color:var(--amber-ink)}.st-no{color:var(--red)}
 .conf{margin-top:18px}
 .conf .meter{height:12px}
 details{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
@@ -117,7 +119,7 @@ footer{font-size:13px;color:var(--mute)}
 .chk small{display:block;color:var(--mute);font-size:13px}
 .mk{width:20px;height:20px;border-radius:50%;margin-top:2px;background:var(--ink)}
 .mk.p{background:var(--amber)}.mk.n{background:transparent;border:2px solid var(--red)}
-.st-pend{color:var(--amber)}
+.st-pend{color:var(--amber-ink)}
 @media(max-width:700px){.checks{grid-template-columns:minmax(0,1fr)}.seg i{height:40px}}
 .plan{margin-top:20px;border-top:2px solid var(--ink)}
 .plan details{margin:0;border-top:0;border-bottom:1px solid var(--line);padding:0}
@@ -159,7 +161,7 @@ footer{font-size:13px;color:var(--mute)}
 .answers{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:4px 16px;font-size:15px;margin:6px 0 0}
 .answers dt{color:var(--mute);font-size:14px}
 .answers dd{margin:0}
-.answers dd.skip{color:var(--amber)}
+.answers dd.skip{color:var(--amber-ink)}
 .pbody ul{margin:0;padding-left:1.2em}
 @media(max-width:600px){.st{font-size:13px;padding:6px 2px}.answers{grid-template-columns:minmax(0,1fr)}.answers dd{margin-bottom:6px}}
 .cv{display:block;min-width:0}
@@ -205,12 +207,31 @@ footer{font-size:13px;color:var(--mute)}
 .mk.x{background:repeating-linear-gradient(135deg,var(--line) 0 4px,transparent 4px 8px);border:1px dashed var(--mute)}
 pre.cmd{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:6px;overflow-x:auto;margin:14px 0 0;white-space:pre}
 .tst{font-size:13px;font-weight:700;white-space:nowrap}
-.tst.fail{color:var(--red)}.tst.new{color:var(--amber)}
+.tst.fail{color:var(--red)}.tst.new,.tst.warn,.tst.flaky{color:var(--amber-ink)}
+.tst.fail::before{content:"✕ "}.tst.warn::before,.tst.flaky::before{content:"! "}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .target{font-size:14px;color:var(--mute);margin-top:6px}
 .vd .st.cur.bad{background:var(--red);color:#fff}
 .vd .st.cur.warn{background:var(--amber);color:#111}
 .vd .st-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+
+/* core v2: launch strip, blockers, since-last-audit, decisions, attachments */
+.launch{margin-top:22px;border:2px solid var(--ink);border-radius:8px;padding:12px 16px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:start}
+.launch.no{border-color:var(--red)}
+.launch .lv{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;font-size:22px;white-space:nowrap}
+.launch.no .lv{color:var(--red)}
+.launch p{margin:0;font-size:15px}.launch ul{margin:4px 0 0;padding-left:1.2em;font-size:15px}
+.blockers{margin:16px 0 4px;border-left:4px solid var(--red);padding:8px 0 8px 14px}
+.blockers h3{font-size:15px;color:var(--red)}
+.blockers ol{margin:4px 0 0;padding-left:1.4em;font-size:15px}
+.prevs{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.prevs span{font-size:14px;border:1px solid var(--line);border-radius:99px;padding:3px 12px}
+.prevs b{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-size:18px;margin-right:4px}
+.pst{font-size:13px;font-weight:700;white-space:nowrap}
+.pst.open,.pst.new{color:var(--red)}.pst.partial{color:var(--amber-ink)}
+.pst.open::before,.pst.new::before{content:"✕ "}.pst.partial::before{content:"! "}.pst.fixed::before{content:"✓ "}
+.dlist{margin:6px 0 0;padding-left:1.2em;font-size:15px}.dlist li{margin-bottom:4px;overflow-wrap:anywhere}
+.kpi .num small{display:inline;font-family:"Sofia Sans",system-ui,sans-serif;font-weight:600;font-size:.45em;color:var(--mute);letter-spacing:0}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -234,6 +255,7 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywher
 <h1 data-t="headline"></h1>
 <p class="target" id="target"></p>
 <p class="lead" data-t="lead"></p>
+<div class="launch" id="launch"></div>
 <div class="kpis" id="kpis"></div>
 <div class="funnel" id="areaBars" data-i18n-aria="aAreas" aria-label=""></div>
 <div class="lgd"><span style="--c:var(--ink)" data-i18n="lgPass"></span><span style="--c:var(--amber)" data-i18n="lgWarn2"></span><span style="--c:var(--red)" data-i18n="lgFail"></span><span class="h" data-i18n="lgNc"></span></div>
@@ -242,7 +264,7 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywher
 </div></header>
 
 <nav class="nav" data-i18n-aria="aNav" aria-label="">
-<a href="#areas" data-i18n="navAreas"></a><a href="#flows" data-i18n="navFlows"></a><a href="#matrix" data-i18n="navMatrix"></a><a href="#bugs" data-i18n="navBugs"></a><a href="#next" data-i18n="navNext"></a><a href="#plan" data-i18n="navPlan"></a><a href="#checklist" data-i18n="navCheck"></a><a href="#tests" data-i18n="navTests"></a><a href="#data" data-i18n="navData"></a>
+<a href="#areas" data-i18n="navAreas"></a><a href="#flows" data-i18n="navFlows"></a><a href="#matrix" data-i18n="navMatrix"></a><a href="#bugs" data-i18n="navBugs"></a><a href="#next" data-i18n="navNext"></a><a href="#plan" data-i18n="navPlan"></a><a href="#checklist" data-i18n="navCheck"></a><a href="#tests" data-i18n="navTests"></a><a href="#prev" data-i18n="navPrev"></a><a href="#data" data-i18n="navData"></a>
 </nav>
 <div id="tip" role="tooltip"></div>
 
@@ -277,6 +299,7 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywher
 <button class="chip" data-f="bug" aria-pressed="false" data-i18n="fBug"></button>
 <button class="chip" data-f="gap" aria-pressed="false" data-i18n="fGap"></button>
 </div>
+<div class="blockers" id="blockers"></div>
 <div class="scroll"><table class="stack"><thead><tr><th>#</th><th data-i18n="thBug"></th><th data-i18n="thArea"></th><th data-i18n="thSev"></th><th>I</th><th>C</th><th>E</th><th>ICE</th></tr></thead><tbody id="tbody"></tbody></table></div>
 </div></section>
 
@@ -307,6 +330,12 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywher
 <pre class="cmd" id="cmd"></pre>
 </div></section>
 
+<section class="band" id="prev"><div class="wrap">
+<h2 data-i18n="prevH"></h2>
+<div class="prevs" id="prevs"></div>
+<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th data-i18n="thBug"></th><th data-i18n="thNow"></th><th data-i18n="thNote"></th></tr></thead><tbody id="tbody3"></tbody></table></div>
+</div></section>
+
 <section class="band alt" id="data"><div class="wrap">
 <div class="two" style="margin-top:0">
 <div>
@@ -315,6 +344,9 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywher
 <div class="conf"><div class="lens" style="grid-template-columns:minmax(0,9em) minmax(0,1fr) 3em"><span data-i18n="conf"></span><div class="meter"><i id="confBar"></i></div><b id="confNum"></b></div></div>
 <h3 style="margin-top:22px" data-i18n="answers"></h3>
 <dl class="answers" id="answers"></dl>
+<div id="decBox"><h3 style="margin-top:22px" data-i18n="decH"></h3><ul class="dlist" id="dec"></ul></div>
+<div id="attBox"><h3 style="margin-top:22px" data-i18n="attH"></h3><ul class="dlist" id="att"></ul></div>
+<p id="nextAudit" style="margin-top:16px"></p>
 </div>
 <div class="src" id="src"></div>
 </div>
@@ -1446,7 +1478,11 @@ const UI={
   vdLbl:"Вердикт релізу",vd:["Блокує реліз","Фікси до наступного деплою","Фікси в беклог","Готово"],
   groups:{works:"Працює",looks:"Виглядає",health:"Технічно здорово",measure:"Вимірюється"},
   qWin:"Швидкі фікси",qBig:"Великі фікси",qSmall:"Дрібниці",qPit:"Пастки часу",axE:"Зусилля →",axI:"Вплив →",noData:"не перевірено",
-  st:{pass:"пройдено",fail:"не пройдено",warn:"попередження",nc:"не перевірено",new:"новий"},of:"з"},
+  st:{pass:"пройдено",fail:"не пройдено",warn:"попередження",nc:"не перевірено",new:"новий",flaky:"нестабільний"},of:"з",
+  navPrev:"З минулого аудиту",prevH:"Що змінилося з минулого аудиту",thNote:"Примітка",pst:{fixed:"виправлено",partial:"частково",open:"відкрито",new:"нове",na:"не стосується",decided:"вирішено власником"},
+  decH:"Рішення власника — не пропонувати знову",attH:"Додані файли",rows:["рядок","рядки","рядків"],nextAudit:"Наступний аудит",
+  launchLbl:"Готовність до запуску",ready:"Готово до запуску",notReady:"Не готово до запуску",cand:"Кандидат",base:"Зараз працює",blk:"Блокери",
+  blkH:["блокер або критичний баг — виправити першим","блокери або критичні баги — виправити першими","блокерів або критичних багів — виправити першими"],verify:"перевірити"},
  en:{locale:"en-US",navAreas:"Areas",navFlows:"Flows",navMatrix:"Matrix",navBugs:"Bugs",navNext:"Top 3",navPlan:"All bugs",navCheck:"Deploy checklist",navTests:"Tests",navData:"Data",
   aNav:"Sections",aAreas:"Checks by area",aVerdict:"Release verdict",aRadar:"Area scores radar",aMatrix:"Impact–effort matrix",aFilter:"Filter",aCheck:"Post-deploy checklist",
   lgPass:"Passed",lgWarn2:"Warning",lgFail:"Failed",lgNc:"Not checked",
@@ -1461,7 +1497,11 @@ const UI={
   vdLbl:"Release verdict",vd:["Blocks release","Fix before next deploy","Fix in backlog","Ready"],
   groups:{works:"Works",looks:"Looks right",health:"Technically healthy",measure:"Measured"},
   qWin:"Quick fixes",qBig:"Big fixes",qSmall:"Small fixes",qPit:"Time sinks",axE:"Effort →",axI:"Impact →",noData:"not checked",
-  st:{pass:"passed",fail:"failed",warn:"warning",nc:"not checked",new:"new"},of:"of"}
+  st:{pass:"passed",fail:"failed",warn:"warning",nc:"not checked",new:"new",flaky:"flaky"},of:"of",
+  navPrev:"Since last audit",prevH:"Since the last audit",thNote:"Note",pst:{fixed:"fixed",partial:"partly fixed",open:"still open",new:"new",na:"n/a",decided:"owner decided"},
+  decH:"Owner decisions — do not re-propose",attH:"Attached files",rows:["row","rows","rows"],nextAudit:"Next audit",
+  launchLbl:"Launch readiness",ready:"Ready to launch",notReady:"Not ready to launch",cand:"Candidate",base:"Live today",blk:"Blockers",
+  blkH:["blocker or critical bug — fix first","blockers or critical bugs — fix first","blockers or critical bugs — fix first"],verify:"verify first"}
 };
 const L=UI[(document.documentElement.lang||"en").slice(0,2)]||UI.en;
 document.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=L[e.dataset.i18n]);
@@ -1477,13 +1517,15 @@ const sorted=[...bugs].sort((a,b)=>a.sr-b.sr||b.ice-a.ice||a.id-b.id);
 const top3=sorted.slice(0,3).map(o=>o.id);
 const plans=D.plans||{},detail=D.detail||{};
 const fmt=n=>n.toLocaleString(L.locale);
+const pf=x=>{const a=Math.abs(x),d=a<1?2:a<10?1:0;return x.toLocaleString(L.locale,{minimumFractionDigits:d,maximumFractionDigits:d})+"%"};
+const pl=(n,f)=>{n=Math.abs(n);if(L.locale!="uk-UA")return n==1?f[0]:f[1];return n%10==1&&n%100!=11?f[0]:n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14)?f[1]:f[2]};
 const scored=areas.filter(a=>a.s!=null);
 const health=scored.length?Math.round(scored.reduce((x,a)=>x+a.s,0)/scored.length):"—";
 const sum=k=>areas.reduce((x,a)=>x+(a[k]||0),0);
 const passed=sum("pass"),failed=sum("fail"),warned=sum("warn"),checks=passed+failed+warned;
 const crit=bugs.filter(o=>o.sr<=1).length;
 const qw=bugs.filter(o=>o.I>=6&&o.eff<=5).length;
-const sources=(D.sources||[]).map(s=>[s.name,s.note,s.status]);
+const sources=(D.sources||[]).map(s=>[s.name,s.note,s.status,[s.date,s.period,s.via].filter(Boolean).join(" · "),s.url]);
 const conf=sources.length?Math.round(sources.reduce((a,s)=>a+(s[2]=="ok"?1:s[2]=="demo"?.6:0),0)/sources.length*100):0;
 const TK={health,qw,n:bugs.length,conf,passed,failed,warned,checks,crit,tests:tests.length,nc:areas.filter(a=>a.s==null).length};
 const tok=v=>String(v).replace(/\{(health|qw|n|conf|passed|failed|warned|checks|crit|tests|nc)\}/g,(_,k)=>TK[k]);
@@ -1492,10 +1534,11 @@ const T=D.text||{};
 document.querySelectorAll("[data-t]").forEach(e=>{const v=T[e.dataset.t];if(v==null||v===""||(Array.isArray(v)&&!v.length)){e.remove();return}e.innerHTML=Array.isArray(v)?v.map((x,i)=>`<p>${i+1}. ${rich(x)}</p>`).join(""):(e.dataset.t=="footer"?" · ":"")+rich(v)});
 const tg0=D.target;const tgt=document.getElementById("target");
 if(tg0)tgt.innerHTML=[tg0.url?`<code>${tg0.url}</code>`:"",tg0.env,tg0.deploy,tg0.date].filter(Boolean).join(" · ");else tgt.remove();
-document.getElementById("kpis").innerHTML=(D.kpis||[]).map(k=>`<div class="kpi"><div class="num${k.hot?" red":""}">${tok(k.v)}</div><small>${tok(k.l)}</small></div>`).join("");
+const kv=v=>tok(v).replace(/(\d)\s+([^\d\s\/%{}.,]+)\s+(?=\d)/gu,"$1 <small>$2</small> ");
+document.getElementById("kpis").innerHTML=(D.kpis||[]).map(k=>`<div class="kpi"><div class="num${k.hot?" red":""}">${kv(k.v)}</div><small>${tok(k.l)}</small></div>`).join("");
 const ic=(id,c="")=>`<svg class="ico ${c}"><use href="#i-${id}"/></svg>`;
 document.getElementById("areaBars").innerHTML=areas.map(a=>{const nd=a.s==null||(a.pass==null&&a.fail==null&&a.warn==null),p=a.pass||0,w=a.warn||0,f=a.fail||0,t=p+w+f||1,pc=Math.round(p/t*100);
- return `<div class="area${nd?" nd":""}"><div class="lab">${ic(a.i)}<span>${a.n||a.k}<small>${nd?L.noData:`${p} ${L.st.pass} · ${f} ${L.st.fail}${w?` · ${w} ${L.st.warn}`:""}`}${a.sub?" · "+a.sub:""}</small></span></div><div class="track" style="height:30px">${nd?`<span class="ndl">${L.noData}</span>`:`${p?`<i class="ps" style="width:${p/t*100}%"></i>`:""}${w?`<i class="wr" style="width:${w/t*100}%"></i>`:""}${f?`<i class="fl" style="width:${f/t*100}%"></i>`:""}`}</div><div class="pct${f?" red":""}">${nd?"—":pc+"%"}</div></div>`}).join("");
+ return `<div class="area${nd?" nd":""}"><div class="lab">${ic(a.i)}<span>${a.n||a.k}<small>${nd?L.noData:`${p} ${L.st.pass} · ${f} ${L.st.fail}${w?` · ${w} ${L.st.warn}`:""}`}${a.sub?" · "+a.sub:""}</small></span></div><div class="track" style="height:30px">${nd?`<span class="ndl">${L.noData}</span>`:`${p?`<i class="ps" style="width:${p/t*100}%"></i>`:""}${w?`<i class="wr" style="width:${w/t*100}%"></i>`:""}${f?`<i class="fl" style="width:${f/t*100}%"></i>`:""}`}</div><div class="pct${f?" red":""}">${nd?"—":pf(p/t*100)}</div></div>`}).join("");
 const vdv=D.verdict;
 if(!vdv)document.getElementById("verdict").remove();else document.getElementById("verdict").innerHTML=`<div class="st-row">${L.vd.map((s,i)=>`<span class="st${i<vdv.cur?" past":""}${i==vdv.cur?" cur"+(i==0?" bad":i==1?" warn":""):""}">${s}</span>`).join("")}</div><p><b>${L.vdLbl}: ${L.vd[vdv.cur]}.</b> ${vdv.note}</p>`;
 const cls=s=>s<40?"low":s<60?"mid":"";
@@ -1507,9 +1550,21 @@ document.getElementById("answers").innerHTML=answers.map(a=>`<dt>${a[0]}</dt><dd
 const tb=document.getElementById("tbody"),tb2=document.getElementById("tbody2");
 const wrapCells=()=>document.querySelectorAll(".stack tbody td").forEach(td=>{if(td.firstElementChild&&td.firstElementChild.classList.contains("cv")&&td.childNodes.length==1)return;const s=document.createElement("span");s.className="cv";while(td.firstChild)s.append(td.firstChild);td.append(s)});
 const sevTag=o=>`<span class="sev ${o.sev}">${L.sev[o.sev]}</span>`;
-const evTag=o=>`<span class="ev ${o.ev}">${o.ev=="obs"?L.obs:L.hyp}</span>`;
+const evTag=o=>`<span class="ev ${o.ev}">${o.ev=="obs"?L.obs:L.hyp}</span>`+(o.verified===false?` <span class="ev hyp">${L.verify}</span>`:"");
 const renderTable=f=>{tb.innerHTML=sorted.filter(o=>f=="all"||(f=="crit"?o.sr<=1:o.x==f)).map(o=>`<tr class="${top3.includes(o.id)?"top":""}"><td class="n">${o.id}</td><td>${o.t} ${evTag(o)}</td><td><span class="tag">${ic(o.l)}${o.ln}</span></td><td>${sevTag(o)}</td><td class="n">${o.I}</td><td class="n">${o.C}</td><td class="n">${o.E}</td><td><div class="ice"><b class="n">${o.ice}<small class="icef"> = ${o.I}×${o.C}×${o.E}</small></b><div class="meter"><i style="width:${o.ice/Math.max(...bugs.map(b=>b.ice))*100}%"></i></div></div></td></tr>`).join("")};
 renderTable("all");
+{const bl=sorted.filter(o=>o.sr<=1),be=document.getElementById("blockers");
+ if(!bl.length)be.remove();else be.innerHTML=`<h3>${bl.length} ${pl(bl.length,L.blkH)}</h3><ol>${bl.map(o=>`<li value="${o.id}">${o.t} ${sevTag(o)} <small>ICE ${o.ice}</small></li>`).join("")}</ol>`}
+{const ln=D.launch,le=document.getElementById("launch");
+ if(!ln)le.remove();else{le.classList.toggle("no",!ln.ready);le.setAttribute("aria-label",L.launchLbl);le.innerHTML=`<span class="lv">${ln.ready?"✓ "+L.ready:"✕ "+L.notReady}</span><div><p>${L.cand}: <code>${ln.candidate}</code>${ln.baseline?` · ${L.base}: <code>${ln.baseline}</code>`:""}</p>${(ln.blockers||[]).length?`<p><b>${L.blk}:</b></p><ul>${ln.blockers.map(b=>`<li>${b}</li>`).join("")}</ul>`:""}</div>`}}
+{const pv=D.prev||[];
+ if(!pv.length){document.getElementById("prev").remove();document.querySelector('.nav a[href="#prev"]').remove()}else{
+  const c={};pv.forEach(p=>c[p.st]=(c[p.st]||0)+1);
+  document.getElementById("prevs").innerHTML=["fixed","partial","open","new","decided","na"].filter(k=>c[k]).map(k=>`<span><b>${c[k]}</b>${L.pst[k]}</span>`).join("");
+  document.getElementById("tbody3").innerHTML=pv.map(p=>`<tr><td><code>${p.id}</code></td><td>${p.t}</td><td><span class="pst ${p.st}">${L.pst[p.st]||p.st}</span></td><td>${p.note||""}</td></tr>`).join("")}}
+{const dc=D.decisions||[];if(!dc.length)document.getElementById("decBox").remove();else document.getElementById("dec").innerHTML=dc.map(x=>`<li><code>${x.id}</code> ${x.what}${x.cost?` <small>(${x.cost})</small>`:""}</li>`).join("");
+ const at=D.attachments||[];if(!at.length)document.getElementById("attBox").remove();else document.getElementById("att").innerHTML=at.map(x=>`<li><code>${x.path}</code> — ${x.name}${Number.isInteger(x.rows)?`, ${fmt(x.rows)} ${pl(x.rows,L.rows)}`:""}${x.note?` <small>${x.note}</small>`:""}</li>`).join("");
+ const na=document.getElementById("nextAudit");if(D.next_audit)na.innerHTML=`<b>${L.nextAudit}:</b> ${D.next_audit}`;else na.remove()}
 document.querySelectorAll("#bugs .chip").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("#bugs .chip").forEach(c=>c.setAttribute("aria-pressed",c===b));renderTable(b.dataset.f);wrapTerms(tb);wrapCells()}));
 const testName=id=>{const t=tests.find(x=>x.id==id);return t?`<code>${t.id}</code> — ${t.t}`:`<code>${id}</code>`};
 document.getElementById("cards").innerHTML=top3.map(id=>{const o=bugs.find(x=>x.id==id),p=plans[id]||{};return `<article class="card"><div class="num">#${id}</div><h3>${o.t}</h3><span class="tag" style="color:var(--mute)">${ic(o.l)}${o.ln} · ${L.sev[o.sev]} · ICE ${o.ice}</span><dl>${p.h?`<dt>${L.hypo}</dt><dd>${p.h}</dd>`:""}${p.m?`<dt>${L.metricOk}</dt><dd>${p.m}</dd>`:""}${p.t?`<dt>${L.test}</dt><dd>${p.t}</dd>`:""}</dl></article>`}).join("");
@@ -1526,13 +1581,13 @@ const AR=Object.fromEntries(areas.map(a=>[a.i,a.n||a.k]));
 if(!tests.length)document.getElementById("tests").remove();else{
  tb2.innerHTML=tests.map(t=>`<tr><td><code>${t.id}</code></td><td>${t.t}</td><td><span class="tag">${ic(t.area)}${AR[t.area]||t.area}</span></td><td><span class="tst ${t.st}">${L.st[t.st]||t.st}</span></td></tr>`).join("");
  const c=T.testsCmd;if(c)document.getElementById("cmd").textContent=RAW.text.testsCmd;else document.getElementById("cmd").remove()}
-document.getElementById("src").innerHTML=sources.map(s=>`<span>${s[0]}</span><span class="st-${s[2]}">${s[1]}</span>`).join("");
+document.getElementById("src").innerHTML=sources.map(s=>`<span>${/^https?:/.test(s[4]||"")?`<a href="${s[4]}" target="_blank" rel="noopener">${s[0]}</a>`:s[0]}${s[3]?`<small>${s[3]}</small>`:""}</span><span class="st-${s[2]}">${s[1]}</span>`).join("");
 const cb=document.getElementById("confBar");cb.style.width=conf+"%";cb.className=conf<40?"low":conf<70?"mid":"";
 document.getElementById("confNum").textContent=conf+"%";
-const GL={};Object.entries(RAW.glossary||{}).forEach(([k,v])=>GL[k]={g:esc(v.g),d:esc(v.d)});
-const keys=Object.keys(GL).sort((a,b)=>b.length-a.length);
+const GL={},AL={};Object.entries(RAW.glossary||{}).forEach(([k,v])=>{GL[k]={g:esc(v.g),d:esc(v.d)};AL[k]=k;(v.aliases||[]).forEach(a=>AL[a]=k)});
+const keys=Object.keys(AL).sort((a,b)=>b.length-a.length);
 const rx=keys.length?new RegExp("(?<![A-Za-zА-Яа-яІіЇїЄєҐґ0-9])("+keys.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")(?![A-Za-zА-Яа-яІіЇїЄєҐґ0-9])","g"):null;
-const wrapTerms=root=>{if(!rx)return;root.querySelectorAll("p,li,td,dd,h3,.lab,.ttl").forEach(el=>{if(el.closest("nav,svg,.chips,#tip,.gloss,summary .tag,pre"))return;const seen=new Set();const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest(".t,code,svg,button,pre")?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});const nodes=[];while(w.nextNode())nodes.push(w.currentNode);nodes.forEach(n=>{const s=n.nodeValue;rx.lastIndex=0;if(!rx.test(s))return;rx.lastIndex=0;const f=document.createDocumentFragment();let last=0,m;while(m=rx.exec(s)){const k=m[1];if(seen.has(k))continue;seen.add(k);f.append(s.slice(last,m.index));const b=document.createElement("button");b.className="t";b.type="button";b.dataset.k=k;b.textContent=k;f.append(b);last=m.index+k.length}if(last){f.append(s.slice(last));n.replaceWith(f)}})})};
+const wrapTerms=root=>{if(!rx)return;root.querySelectorAll("p,li,td,dd,h3,.lab,.ttl").forEach(el=>{if(el.closest("nav,svg,.chips,#tip,.gloss,summary .tag,pre"))return;const seen=new Set();const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest(".t,code,svg,button,pre")?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});const nodes=[];while(w.nextNode())nodes.push(w.currentNode);nodes.forEach(n=>{const s=n.nodeValue;rx.lastIndex=0;if(!rx.test(s))return;rx.lastIndex=0;const f=document.createDocumentFragment();let last=0,m;while(m=rx.exec(s)){const w=m[1],k=AL[w];if(seen.has(k))continue;seen.add(k);f.append(s.slice(last,m.index));const b=document.createElement("button");b.className="t";b.type="button";b.dataset.k=k;b.textContent=w;f.append(b);last=m.index+w.length}if(last){f.append(s.slice(last));n.replaceWith(f)}})})};
 wrapTerms(document.body);
 wrapCells();
 document.getElementById("gloss").innerHTML=Object.keys(GL).sort((a,b)=>a.localeCompare(b)).map(k=>`<dt>${esc(k)}</dt><dd>${GL[k].d}</dd>`).join("");

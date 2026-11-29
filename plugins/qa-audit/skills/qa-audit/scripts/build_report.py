@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Turn a QA audit.json into a finished report page, the rerunnable tests and the agent hand-off.
 
-Usage: python build_report.py audit.json out/report.html [--template path] [--force] [--no-tests] [--no-handoff]
+Usage: python build_report.py audit.json [out/report.html] [--template path] [--force] [--no-tests] [--no-handoff]
+
+Writes report.html, handoff.md and tasks.json (same names in every skill of the
+audit family) plus qa-tests/; the default folder is the one holding audit.json.
+Legacy names still work for one version: an out path ending in index.html also
+writes qa-handoff.md next to it.
 
 1. Validates the data (validate_audit.py) and stops on errors unless --force.
 2. Puts the JSON into the template's <script type="application/json" id="audit">
@@ -10,8 +15,8 @@ Usage: python build_report.py audit.json out/report.html [--template path] [--fo
    their relative paths, so the folder can be published as one artifact.
 4. If audit.json has a "suite", writes the Playwright tests to
    <out folder>/qa-tests/ (see make_tests.py) unless --no-tests.
-5. Writes <out folder>/qa-handoff.md, the plain task list for AI coding
-   agents (see build_handoff.py), unless --no-handoff.
+5. Writes <out folder>/handoff.md and tasks.json, the plain task list for AI
+   coding agents (see build_handoff.py), unless --no-handoff.
 Standard library only.
 """
 import argparse
@@ -25,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from validate_audit import validate  # noqa: E402
 from make_tests import write_tests  # noqa: E402
-from build_handoff import write_handoff  # noqa: E402
+from build_handoff import write_handoff, write_tasks  # noqa: E402
 
 BLOCK = re.compile(r'(<script type="application/json" id="audit">\n?)(.*?)(\n?</script>)', re.S)
 
@@ -62,16 +67,21 @@ def copy_evidence(audit, src_dir, out_dir):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("audit")
-    ap.add_argument("out")
+    ap.add_argument("out", nargs="?", help="report path (default: report.html next to audit.json)")
     ap.add_argument("--template", default=os.path.join(HERE, "..", "assets", "report-template.html"))
     ap.add_argument("--force", action="store_true", help="write the page even if validation finds errors")
     ap.add_argument("--no-tests", action="store_true", help="do not write qa-tests/")
-    ap.add_argument("--no-handoff", action="store_true", help="do not write qa-handoff.md")
+    ap.add_argument("--no-handoff", action="store_true", help="do not write handoff.md and tasks.json")
     a = ap.parse_args()
 
     src_dir = os.path.dirname(os.path.abspath(a.audit))
-    with open(a.audit, encoding="utf-8") as f:
-        audit = json.load(f)
+    a.out = a.out or os.path.join(src_dir, "report.html")
+    try:
+        with open(a.audit, encoding="utf-8") as f:
+            audit = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"[ERROR] cannot read {a.audit}: {e}")
+        return 1
     err, warn = validate(audit, src_dir)
     for w in warn:
         print("[WARN] ", w)
@@ -87,13 +97,19 @@ def main():
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(page)
     n = copy_evidence(audit, src_dir, out_dir)
-    print(f"Written {a.out} ({len(page) // 1024} KB), {n} evidence file(s) copied.")
+    same = os.path.abspath(src_dir) == os.path.abspath(out_dir)
+    print(f"Written {a.out} ({len(page) // 1024} KB), " + ("evidence files already in place." if same else f"{n} evidence file(s) copied."))
     if audit.get("suite") and not a.no_tests:
         t = write_tests(audit["suite"], os.path.join(out_dir, "qa-tests"))
         print(f"Tests: {t} ({len(audit['suite'].get('checks', []))} checks). Run: cd {t} && npm install && npx playwright test")
     if not a.no_handoff:
-        h = write_handoff(audit, os.path.join(out_dir, "qa-handoff.md"))
-        print(f"Hand-off for AI agents: {h}")
+        rep = os.path.basename(a.out)
+        h = write_handoff(audit, os.path.join(out_dir, "handoff.md"), rep)
+        t = write_tasks(audit, os.path.join(out_dir, "tasks.json"))
+        print(f"Hand-off for AI agents: {h} and {t}")
+        if rep == "index.html":
+            legacy = write_handoff(audit, os.path.join(out_dir, "qa-handoff.md"), rep)
+            print(f"Legacy name also written: {legacy} (deprecated, removed in the next minor version; use handoff.md)")
     print(f"Next: python {os.path.join(HERE, 'check_report.py')} {a.out}")
     return 0
 
