@@ -2,3 +2,5 @@ report-check/
 dist/
 __pycache__/
 .DS_Store
+plugins/qa-audit/evals/results/
+evals/results/

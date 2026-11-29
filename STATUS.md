@@ -2,9 +2,12 @@
 
 Living state of the work. Update at the end of every session. Public repo: no real site names, client data or private links here.
 
-**Version:** 1.1.0 (2026-11-24)
+**Version:** 1.2.0 (2026-11-29, local commits, not pushed)
 
 ## Done recently
+
+- 1.2.0 (core v2): outputs `report.html` / `handoff.md` / `tasks.json` (old names kept one version), launch-readiness mode, `prev` / `decisions` / `attachments` / `next_audit`, source metadata, blockers strip, amber contrast fix; shared `site_facts.py`, `diff_audit.py`, `claims.py`, validation hook, shared data-sources block; plugin README, LICENSE, 3 plugin eval cases.
+- Runner fixes from the two 29 Nov runs: candidate vs baseline, UA order, analytics 204 (no runner console noise), default block list + `suite.block`, `suite.dismiss`, `form_event` FormData, condition waits, retries 0 + flaky status, `knownIssues`, `meta` timeout, redirect host compare; new types `consent`, `error_report`, `hreflang`, `redirect_hop`. Runner fixture: 36 checks, all expected results confirmed with Playwright 1.65 (bundled Chromium); the old runner fails F17/F18/F29 on the same fixture.
 
 - 1.1.0: hand-off file for AI coding agents (`qa-handoff.md`, `build_handoff.py`, `references/handoff-spec.md`), tasks grouped by owner (code / admin / decision) with location, fix code, done-when and test.
 - Test runner aborts every analytics and ad hit, so synthetic events never reach production data; new checks `tag_present` and `robots_disallow`; `form_event` supports Gravity Forms (jQuery events).
@@ -20,12 +23,16 @@ Living state of the work. Update at the end of every session. Public repo: no re
 
 ## Next
 
-1. Re-check the second B2B SaaS run against the "production domain only" rule: its top finding covers a second host that may not be live production. Confirm with the maintainer, then drop or downgrade it in the private report and hand-off, and add a host check to SKILL.md step 1.
-2. Maintainer: create git tags v1.0.0 and v1.1.0 and a GitHub Release (the session cannot push tags).
-3. Run a generated suite against a live site from a machine that can reach it (local or CI), then fix selector drift and update `tests[].st` from real results.
-4. Test in Claude Code desktop and in the Claude app (upload the ZIP); run the trigger evals from `evals/trigger-evals.json` with the skill-creator skill.
-5. Open roadmap items: `qa-handoff.json`, `--handoff-lang`, and an eval in which an agent fixes the runner fixture from the hand-off alone.
-6. Test on e-commerce (WooCommerce cart without checkout) and on a site with HubSpot forms.
+1. Maintainer: review and push the 1.2.0 commits; re-publish the public demo from `example-audit.en.json` if wanted (template changed), and optionally a second demo from `example-audit-launch.en.json`.
+2. Remove the `index.html` / `qa-handoff.md` aliases in 1.3.0.
+3. Shared core: `claims.py` picks the top 3 by ICE only, while qa-audit ranks severity first; make the core helper severity-aware (edit in `_research/core`, re-copy to all six repos).
+4. Not done from the research (S/M, next): `single_hit` check (one action → one hit per destination), bug signatures with `occ[]` merged by the validator, `skipReason` shown in the report's coverage block, `title_language` type (today: `no_text` with `selector: "title"`), runner `--repeat-each` result import into `tests[].st`.
+5. Run `claude plugin eval` on `plugins/qa-audit/evals/` and log the result in `evals/results.md`.
+6. Maintainer: create git tags v1.0.0, v1.1.0 and v1.2.0 and a GitHub Release (the session cannot push tags).
+7. Run a generated suite against a live site from a machine that can reach it (local or CI), then fix selector drift and update `tests[].st` from real results.
+8. Test in Claude Code desktop and in the Claude app (upload the ZIP); run the trigger evals from `evals/trigger-evals.json` with the skill-creator skill.
+9. Open roadmap items: `--handoff-lang`, and an eval in which an agent fixes the runner fixture from the hand-off alone.
+10. Test on e-commerce (WooCommerce cart without checkout) and on a site with HubSpot forms.
 
 ## Open questions
 
@@ -36,5 +43,5 @@ Living state of the work. Update at the end of every session. Public repo: no re
 ## Links
 
 - Public demo: EN https://claude.ai/artifact/4mXJrvNQ9Mb5NGobzLibgs (fictional "Harbourline Cargo"; the maintainer shares it publicly)
-- Example hand-off: `docs/example-qa-handoff.md`
+- Example hand-off: `docs/example-handoff.md`, `docs/example-tasks.json`
 - Roadmap: `ROADMAP.md`

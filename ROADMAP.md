@@ -2,9 +2,21 @@
 
 Ideas and planned work.
 
+## Done in 1.2.0: core v2 of the audit family
+
+`report.html` / `handoff.md` / `tasks.json` (the JSON hand-off planned below shipped as `tasks.json`, in the family's shared shape), launch-readiness mode with candidate vs baseline runs, previous-audit diff, owner decisions, structured fact-check, validation hook, and the runner fixes from two real runs.
+
+## Next
+
+- `single_hit` check: one synthetic action gives exactly one hit per destination (GA4, Ads, Meta); Meta Pixel and CAPI share `event_id`.
+- Bug signatures: `bugs[].sig` + `occ[] {url, viewport, evid}`; the validator merges duplicates; severity = worst occurrence.
+- Show `tests[].skipReason` (rate_limited, captcha, needs_login, would_submit, engine_missing, viewport_unavailable) in the report's coverage block.
+- Import `qa-results.json` (pass / warn / fail / flaky per check, per host) into `tests[].st` with a script.
+- Remove the `index.html` / `qa-handoff.md` aliases (1.3.0).
+
 ## Done in 1.1.0: two outputs, a report for people and a hand-off for AI agents
 
-Shipped as `qa-handoff.md` (see `references/handoff-spec.md`). Still open from the plan below: `qa-handoff.json`, `--handoff-lang`, and the eval in which an agent fixes a fixture site from the hand-off alone.
+Shipped as `qa-handoff.md` (see `references/handoff-spec.md`). Still open from the plan below: `--handoff-lang`, and the eval in which an agent fixes a fixture site from the hand-off alone.
 
 **Idea.** Every run produces two files from the same `audit.json`:
 
@@ -63,7 +75,7 @@ Risk: double counting if GTM is added later
 - [x] `scripts/build_handoff.py audit.json out/qa-handoff.md`, called by `build_report.py` (flag `--no-handoff` to skip).
 - [x] Add optional fields to `audit.json` that the hand-off needs and the report can ignore: `bugs[].where` (url/selector/template), `detail[].code` (patch snippet), `detail[].owner` (owner action needed), `stack` (detected CMS, plugins, analytics).
 - [x] Validator: warn when a bug has no `where`; error when a fix in a hand-off has no test and no "done when".
-- [ ] Optional `qa-handoff.json` (same content, strict schema) for agents and services that prefer JSON.
+- [x] JSON hand-off: shipped in 1.2.0 as `tasks.json` (shared shape across the audit family).
 - [x] SKILL.md step 5: deliver both files, and in chat offer: "give `qa-handoff.md` to your coding agent".
 - [ ] Eval: an agent fixes a test fixture site from the hand-off alone (without the HTML report), then the suite passes.
 

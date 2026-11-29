@@ -1,11 +1,11 @@
 # QA Audit
 
-A Claude skill that QA-tests a live website after a deploy or redesign and hands back four things:
+A Claude skill that QA-tests a live website after a deploy or redesign and hands back four things (`report.html`, `handoff.md` + `tasks.json`, `qa-tests/`):
 
 1. **A visual report for people**: a release verdict, checks passed vs failed in each of 11 areas, the flows that break, and a ranked bug list.
 2. **A bug list** with steps to reproduce, expected and actual results, environment, and screenshot or log evidence for each bug.
-3. **A hand-off file for AI agents** (`qa-handoff.md`): the same bugs as plain tasks with exact locations, fix code, who has to act and the test that proves each fix, ready to give to Claude Code, Cursor or Codex. [Example](docs/example-qa-handoff.md).
-4. **Deterministic Playwright tests** to rerun after every deploy. They never submit forms and never send events to your analytics.
+3. **A hand-off for AI agents** (`handoff.md`, plus the same tasks as `tasks.json`): the same bugs as plain tasks with exact locations, fix code, who has to act and the test that proves each fix, ready to give to Claude Code, Cursor or Codex. [Example](docs/example-handoff.md), [tasks.json](docs/example-tasks.json).
+4. **Deterministic Playwright tests** to rerun after every deploy, or on a launch candidate and the live site side by side. They never submit forms, never send events to your analytics and block form backends, schedulers and error reporters.
 
 **Live demo:** [English report](https://claude.ai/artifact/4mXJrvNQ9Mb5NGobzLibgs) (fictional site "Harbourline Cargo", made-up data).
 
@@ -31,7 +31,8 @@ The report has the same design as [product-lens-audit](https://github.com/artemh
 
 ## What you get
 
-- **The verdict first**: blocks release / fix before next deploy / fix in backlog / ready.
+- **The verdict first**: blocks release / fix before next deploy / fix in backlog / ready. Before a launch, a launch strip says ready or not, with the blockers.
+- **Blockers pinned** above the bug table, and **since the last audit**: what was fixed, partly fixed, still open, new or decided by the owner.
 - **Checks passed vs failed by area** as the header picture. Areas that could not be checked are hatched, not guessed.
 - **Findings labelled observed or hypothesis**, sorted by severity and then ICE. Each one has steps, expected, actual, environment, evidence, a fix that names the real plugin and setting, and its test.
 - **Top 3 fixes** with the fix options considered, a done-when threshold and a pre-mortem.
@@ -105,9 +106,9 @@ Copy `plugins/qa-audit/skills/qa-audit/` into your agent's skills folder.
 ```
 S=plugins/qa-audit/skills/qa-audit
 python $S/scripts/validate_audit.py audit.json
-python $S/scripts/build_report.py audit.json out/index.html     # also writes out/qa-handoff.md and out/qa-tests/
+python $S/scripts/build_report.py audit.json out/report.html    # also writes out/handoff.md, out/tasks.json, out/qa-tests/
 pip install playwright && playwright install chromium
-python $S/scripts/check_report.py out/index.html --out ./report-check
+python $S/scripts/check_report.py out/report.html --out ./report-check
 ```
 
 Start from `$S/assets/example-audit.en.json`. The data shape is in `$S/references/audit.schema.json`.
@@ -128,10 +129,16 @@ plugins/qa-audit/
     references/audit.schema.json     shape of audit.json
     assets/report-template.html      the report page; renders from one JSON block
     assets/example-audit.en.json     demo data (fictional), with assets/shots/
+    assets/example-audit-launch.en.json  the same demo in launch-readiness mode with a previous audit
+  hooks/                             runs the validator after every audit.json write (never blocks)
+  evals/                             `claude plugin eval` cases
     assets/qa-tests/                 generic Playwright runner, config, README
     scripts/validate_audit.py        data and rule check
     scripts/build_report.py          audit.json -> report + evidence + hand-off + tests
-    scripts/build_handoff.py         audit.json -> qa-handoff.md only
+    scripts/build_handoff.py         audit.json -> handoff.md (+ --json tasks.json)
+    scripts/site_facts.py            page facts, polite sitemap crawl, user-agent wall check
+    scripts/diff_audit.py            compare with a previous audit.json
+    scripts/claims.py                fact-check checklist
     scripts/make_tests.py            audit.json -> qa-tests/ only
     scripts/check_report.py          headless render check
 evals/                               scenarios, trigger prompts, results log, runner fixture
@@ -141,7 +148,13 @@ qa-audit-skill.zip                   the skill packaged for the Claude app
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). The hand-off file for AI agents shipped in 1.1.0.
+See [ROADMAP.md](ROADMAP.md). The hand-off file for AI agents shipped in 1.1.0; launch-readiness mode, `tasks.json` and the hardened runner in 1.2.0.
+
+## Works well with
+
+- `ce-test-browser` for branch-level browser tests in a code repo.
+- The Accessibility Auditor agent for a deeper keyboard and screen-reader pass than axe; the Test Automation Engineer agent to harden the generated suite.
+- `ce-doc-review` to review `handoff.md` before handing it over.
 
 ## License
 
@@ -155,7 +168,7 @@ MIT - see [LICENSE](LICENSE).
 
 1. **Візуальний звіт для людей**: вердикт релізу, перевірки, пройдені й не пройдені в кожній з 11 областей, зламані сценарії та пріоритизований список багів.
 2. **Список багів**: кроки відтворення, очікуваний і фактичний результат, середовище, а також доказ — скріншот або лог.
-3. **Hand-off для AI-агентів** (`qa-handoff.md`): ті самі баги як задачі без дизайну — точне місце, код фіксу, хто має діяти і тест, що доводить виправлення. Його можна одразу віддати Claude Code чи Cursor. [Приклад](docs/example-qa-handoff.md).
+3. **Hand-off для AI-агентів** (`handoff.md` і `tasks.json`): ті самі баги як задачі без дизайну — точне місце, код фіксу, хто має діяти і тест, що доводить виправлення. Його можна одразу віддати Claude Code чи Cursor. [Приклад](docs/example-handoff.md).
 4. **Детерміновані Playwright-тести**, які можна запускати після кожного деплою. Форм вони не надсилають і подій в аналітику не шлють.
 
 **Демо:** [звіт англійською](https://claude.ai/artifact/4mXJrvNQ9Mb5NGobzLibgs) (вигаданий сайт «Harbourline Cargo», умовні дані).

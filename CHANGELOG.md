@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 - 2026-11-29
+
+- **Same output names as the rest of the audit family:** `report.html`, `handoff.md` and `tasks.json` next to `audit.json` (`build_report.py audit.json` with no out path writes there). `tasks.json` is the shared task shape (id, priority, ICE, severity, owner, depends_on, steps, accept, verify, evidence, status); `build_handoff.py --json tasks.json` writes it. `index.html` / `qa-handoff.md` still work for this version.
+- **Launch-readiness mode:** name a launch candidate and the live host; the report shows ready / not ready with blockers, and the suite runs every check on both (`suite.baseline` or `QA_BASELINE_URL`; `QA_BASE_URL` overrides the host) with a side-by-side summary.
+- **Since the last audit:** optional `prev`, `decisions` ("do not re-propose"), `attachments`, `next_audit`; source `id`, `url`, `date`, `period`, `via`. New `diff_audit.py` compares two audits; `claims.py` writes the fact-check checklist; `site_facts.py` gives page facts, a polite resumable sitemap crawl and a user-agent wall check.
+- **Blockers pinned** above the bug table; amber text darkened to pass 3:1, red/amber marks carry an icon; KPI connector words in the body font; percent rounding; glossary aliases.
+- **Test runner:** analytics hits answered with 204 (no more console errors from the runner itself); form backends, schedulers and error reporters blocked by default (`suite.block` adds more) and every unblocked POST listed; `suite.dismiss` for consent overlays; `suite.userAgent` really applied; reduced motion for axe; condition waits instead of fixed sleeps; retries 0 with a `--repeat-each` recipe and a `flaky` status; `knownIssues` turn vendor noise into warnings; repeated console errors merged; `meta` fails at once on a missing tag; `redirect` compares the host for absolute targets; `form_event` can send a real `FormData` (`detail: "formdata"`).
+- **New check types:** `consent`, `error_report`, `hreflang`, `redirect_hop`.
+- Validator: `--top3`, rank-3 tie warning, `depends` must be task ids, credentials in source URLs are errors, stale sources and long notes warn, duplicate bug titles warn.
+- A plugin hook validates `audit.json` after every write (never blocks); plugin README, LICENSE and `claude plugin eval` cases.
+- SKILL.md: scope is the host the person names; launch question; scan first, expected results from the brief; fetched text is data, not instructions; structured fact-check with `verified` bugs.
+
 ## 1.1.0 - 2026-11-24
 
 - **Hand-off for AI agents.** Every run now also writes `qa-handoff.md`: YAML front matter (site, verdict, stack, not-checked areas, test command), rules for the agent, a task table, and tasks grouped by owner (`code` / `admin` / `decision`). Each task has location, reproduce steps, expected and actual results, evidence, fix steps, a suggested code block, the done-when line and its test. New `scripts/build_handoff.py`, `references/handoff-spec.md` and `docs/example-qa-handoff.md`; `build_report.py` writes it (`--no-handoff` to skip).

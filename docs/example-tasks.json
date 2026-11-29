@@ -1,0 +1,286 @@
+{
+ "skill": "qa-audit",
+ "version": "1.2.0",
+ "site": "https://harbourline.example/",
+ "audited": "checked the day after",
+ "tasks": [
+  {
+   "id": "BUG-01",
+   "title": "Quote form is 690 px wide on a 390 px phone; last fields off-screen",
+   "priority": 1,
+   "ice": 648,
+   "severity": "critical",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "In the theme CSS, change the form grid to repeat(auto-fit, minmax(14rem, 1fr)).",
+    "Set inputs to width: 100% and font-size: 16px to stop iOS zooming in.",
+    "Re-run T06, then check once on a real phone."
+   ],
+   "accept": "T06 passes at 390 and 820 px, and no field needs a sideways scroll.",
+   "verify": "QA_ONLY=T06 npx playwright test (No sideways scroll at 390 and 820 px)",
+   "evidence": [
+    "shot: Quote form at 390 px (outlined) (shots/02-quote-form-390.jpg)",
+    "dom: documentElement.scrollWidth = 702 at innerWidth 390; form computed grid-template-columns: 220px 220px 220px"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/#quote",
+    "selector": ".wpcf7 form",
+    "file": "theme/assets/css/forms.css"
+   },
+   "code": ".wpcf7 form {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));\n  gap: 10px;\n}\n.wpcf7 input, .wpcf7 select, .wpcf7 textarea {\n  width: 100%;\n  font-size: 16px; /* stops iOS zoom */\n}"
+  },
+  {
+   "id": "BUG-02",
+   "title": "Form success event no longer sends generate_lead to GA4",
+   "priority": 2,
+   "ice": 576,
+   "severity": "critical",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Listen on document instead of a theme class: document.addEventListener('wpcf7mailsent', …).",
+    "Keep generate_lead marked as a key event in GA4.",
+    "Confirm in DebugView with one owner-sent test lead marked \"TEST\"."
+   ],
+   "accept": "T04 passes and DebugView shows generate_lead for the test lead.",
+   "verify": "QA_ONLY=T04 npx playwright test (Form success event → generate_lead (no submit))",
+   "evidence": [
+    "dom: dataLayer +0 after synthetic success event; snippet selector .wpcf7-form matches 0 elements",
+    "log: WPCode snippet \"lead-event\" active, last edited before release 4.0"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/",
+    "plugin": "WPCode snippet \"lead-event\"",
+    "selector": ".wpcf7"
+   },
+   "code": "// site-wide, not tied to a theme class\ndocument.addEventListener('wpcf7mailsent', function (e) {\n  gtag('event', 'generate_lead', { form_id: e.detail.contactFormId });\n});"
+  },
+  {
+   "id": "BUG-03",
+   "title": "14 URLs from the old theme return 404 (no redirects)",
+   "priority": 3,
+   "ice": 504,
+   "severity": "major",
+   "type": "bug",
+   "owner": "admin",
+   "depends_on": [],
+   "steps": [
+    "Add 301s in the Redirection plugin: /services/sea/ → /sea-freight/, and so on (14 rows).",
+    "Re-run T09-T09c and the sitemap check."
+   ],
+   "accept": "T09-T09c pass, and Search Console's 404 count for /services/* falls to 0 within a week.",
+   "verify": "QA_ONLY=T09 npx playwright test (/services/sea/ → /sea-freight/)",
+   "evidence": [
+    "network: 404 /services/sea/ · 404 /services/road/ · 404 /services/air/ … (14 in total)"
+   ],
+   "status": "open",
+   "where": {
+    "plugin": "Redirection",
+    "url": "https://harbourline.example/services/sea/"
+   },
+   "code": "/services/sea/   -> /sea-freight/   301\n/services/road/  -> /road-freight/  301\n/services/air/   -> /air-freight/   301\n# ... 11 more rows from the old sitemap"
+  },
+  {
+   "id": "BUG-04",
+   "title": "\"Customs brokerage\" card shows the refrigerated-cargo text",
+   "priority": 4,
+   "ice": 500,
+   "severity": "major",
+   "type": "bug",
+   "owner": "decision",
+   "depends_on": [],
+   "steps": [
+    "Ask the owner for one line on the customs service.",
+    "Replace the text in every language version."
+   ],
+   "accept": "A line about customs clearance.",
+   "verify": "QA_ONLY=T07 npx playwright test (Customs card text is about customs)",
+   "evidence": [
+    "shot: The Customs brokerage card (outlined) (shots/01-customs-card.jpg)"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/",
+    "selector": ".card:has(b:contains('Customs brokerage')) span"
+   }
+  },
+  {
+   "id": "BUG-05",
+   "title": "GA4 tag missing on the /tracking/ page template",
+   "priority": 5,
+   "ice": 432,
+   "severity": "major",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Call wp_head() in the tracking template's header, or move the tag into a site-wide snippet.",
+    "Add T03b to the suite."
+   ],
+   "accept": "The same GA4 tag as on other pages.",
+   "verify": "QA_ONLY=T03b npx playwright test (GA4 tag present on /tracking/)",
+   "evidence": [
+    "network: /tracking/: 0 requests to googletagmanager.com, 0 to /g/collect"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/tracking/",
+    "template": "page-tracking.php / header-tracking.php"
+   },
+   "code": "<?php wp_head(); ?> <!-- missing in header-tracking.php -->"
+  },
+  {
+   "id": "BUG-06",
+   "title": "Mobile LCP 4.8 s: hero image is lazy-loaded",
+   "priority": 6,
+   "ice": 336,
+   "severity": "major",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Remove loading=\"lazy\" from the hero and add fetchpriority=\"high\".",
+    "Serve the hero as WebP with srcset."
+   ],
+   "accept": "LCP ≤ 2.5 s.",
+   "verify": "manual: Run PageSpeed Insights on the homepage, mobile, 3 times.; Check the LCP element.",
+   "evidence": [
+    "psi: Performance 61 · LCP 4.8 s · CLS 0.02 · TBT 90 ms (median of 3)"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/",
+    "selector": ".hero img",
+    "file": "theme/template-parts/hero.php"
+   },
+   "code": "<img src=\"hero.webp\" srcset=\"hero-800.webp 800w, hero-1600.webp 1600w\" sizes=\"100vw\"\n     width=\"1600\" height=\"900\" fetchpriority=\"high\" alt=\"\">"
+  },
+  {
+   "id": "BUG-07",
+   "title": "Quote button on /de/ still reads \"Get a quote\"",
+   "priority": 7,
+   "ice": 360,
+   "severity": "minor",
+   "type": "bug",
+   "owner": "admin",
+   "depends_on": [],
+   "steps": [
+    "Translate the string in the language plugin's string translations.",
+    "Run T08."
+   ],
+   "accept": "\"Angebot anfordern\".",
+   "verify": "QA_ONLY=T08 npx playwright test (No English UI text on /de/)",
+   "evidence": [
+    "dom: /de/ header .cta innerText = \"Get a quote →\""
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/de/",
+    "plugin": "Polylang → Strings translations",
+    "setting": "\"Get a quote\""
+   }
+  },
+  {
+   "id": "BUG-11",
+   "title": "Nobody runs post-deploy checks; this release went live untested",
+   "priority": 8,
+   "ice": 343,
+   "severity": "minor",
+   "type": "gap",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Run qa-tests after every deploy (by hand, or in CI on a deploy hook).",
+    "Add an uptime monitor for / and /tracking/."
+   ],
+   "accept": "A short post-deploy check runs after each release.",
+   "verify": "QA_ONLY=T01 npx playwright test (Homepage answers 200)",
+   "evidence": [
+    "log: Owner's answer: \"we look at the homepage after deploy\""
+   ],
+   "status": "open",
+   "where": {
+    "tool": "CI / deploy hook",
+    "file": "qa-tests/"
+   },
+   "code": "# .github/workflows/qa.yml (after deploy)\n- run: cd qa-tests && npm ci && npx playwright install --with-deps chromium && npx playwright test"
+  },
+  {
+   "id": "BUG-09",
+   "title": "Amber CTA text fails contrast (1.9:1)",
+   "priority": 9,
+   "ice": 324,
+   "severity": "minor",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Use dark text #1d2433 on amber (8.9:1), or darken the amber."
+   ],
+   "accept": "No serious contrast violations.",
+   "verify": "QA_ONLY=T12 npx playwright test (axe: no serious or critical violations)",
+   "evidence": [
+    "axe: serious color-contrast: 2 elements (.cta, .hero .button)"
+   ],
+   "status": "open",
+   "where": {
+    "selector": ".cta, .hero .button",
+    "file": "theme/assets/css/buttons.css"
+   },
+   "code": ".cta, .hero .button { color: #1d2433; } /* 8.9:1 on #ffb648 */"
+  },
+  {
+   "id": "BUG-08",
+   "title": "TypeError in slider.js on /about/",
+   "priority": 10,
+   "ice": 216,
+   "severity": "minor",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Load slider.js only on pages with a slider, or guard the element with if (el)."
+   ],
+   "accept": "No errors.",
+   "verify": "QA_ONLY=T10 npx playwright test (/about/ without console errors)",
+   "evidence": [
+    "console: Uncaught TypeError: Cannot read properties of null (reading 'addEventListener') at slider.js:14"
+   ],
+   "status": "open",
+   "where": {
+    "url": "https://harbourline.example/about/",
+    "file": "theme/assets/js/slider.js:14"
+   },
+   "code": "const el = document.querySelector('.slider');\nif (el) el.addEventListener('click', onSlide);"
+  },
+  {
+   "id": "BUG-10",
+   "title": "Sticky header may hide the #quote heading in Safari",
+   "priority": 11,
+   "ice": 80,
+   "severity": "trivial",
+   "type": "bug",
+   "owner": "code",
+   "depends_on": [],
+   "steps": [
+    "Add html { scroll-padding-top: 72px }."
+   ],
+   "accept": "The heading is visible below the header.",
+   "verify": "manual: In WebKit, tap \"Get a quote\".; See where #quote lands under the sticky header.",
+   "evidence": [
+    "log: WebKit run 1: #quote top = 12 px (under the header); run 2: 70 px"
+   ],
+   "status": "verify-first",
+   "where": {
+    "selector": "html",
+    "file": "theme/assets/css/base.css"
+   },
+   "code": "html { scroll-padding-top: 72px; }"
+  }
+ ]
+}
