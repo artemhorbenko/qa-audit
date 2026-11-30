@@ -36,7 +36,7 @@ BLOCK = re.compile(r'(<script type="application/json" id="audit">\n?)(.*?)(\n?</
 
 
 def build(audit, template):
-    blob = json.dumps(audit, ensure_ascii=False, indent=1)
+    blob = json.dumps(audit, ensure_ascii=False, indent=1, allow_nan=False)  # NaN breaks JSON.parse
     blob = blob.replace("</", "<\\/").replace("<!--", "<\\u0021--")
     if not BLOCK.search(template):
         raise ValueError('the template has no <script type="application/json" id="audit"> block')
@@ -107,7 +107,11 @@ def main():
     out_dir = os.path.dirname(os.path.abspath(a.out))
     os.makedirs(out_dir, exist_ok=True)
     with open(a.template, encoding="utf-8") as f:
-        page = build(audit, f.read())
+        try:
+            page = build(audit, f.read())
+        except ValueError as e:  # no data block in the template, or NaN/Infinity in the data
+            print(f"[ERROR] {e}")
+            return 1
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(page)
     n = copy_evidence(audit, src_dir, out_dir)

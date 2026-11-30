@@ -10,7 +10,9 @@ The same file ships in every plugin of the audit family. When several of them ar
 installed, each hook fires on the same write, so a hook stays silent when the audit.json
 clearly belongs to another skill of the family (top-level "skill" naming one of FAMILY,
 or the schema's own keys). An unrecognized "skill" value falls back to the schema keys: the
-plugin whose schema matches validates (with a one-line warning), every other one stays silent.
+plugin whose schema matches validates (with a one-line warning), every other one stays silent;
+when no schema matches either (a typo in "skill" on a half-written file), every plugin validates
+with the warning: a typo must never switch validation off.
 Standard library only.
 """
 import glob
@@ -54,7 +56,7 @@ def plugin_name(root):
 def owner_of(path):
     """(owner, unknown_skill): which family skill this audit.json belongs to (None when it cannot
     tell), and the top-level "skill" value when it is not a family name. With an unknown value
-    the owner comes from the schema signature ("?unknown" when none matches: nobody validates)."""
+    the owner comes from the schema signature (None when none matches: everybody validates)."""
     try:
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
@@ -69,9 +71,9 @@ def owner_of(path):
     for name, test in SIGNATURES:
         if test(a):
             return name, unknown
-    # No signature: a skill-less file is validated by every plugin (better twice than never);
-    # an unknown skill value with no matching schema belongs to none of us.
-    return ("?unknown", unknown) if unknown else (None, None)
+    # No signature: validated by every plugin (better twice than never), with the unknown-skill
+    # warning when "skill" holds a non-family value (most likely a typo).
+    return None, unknown
 
 
 def main():
@@ -93,8 +95,10 @@ def main():
     owner, unknown = owner_of(path)
     if owner and owner != me and (me or unknown):
         return
+    how = f"its keys match {me}, so it was validated here" if owner else \
+        "its keys match no skill either, so it was validated here anyway (fix \"skill\")"
     note = (f"\n[WARN] audit.json has \"skill\": \"{unknown[:60]}\", which is not a skill of this family "
-            f"({', '.join(FAMILY)}); its keys match {me}, so it was validated here.") if unknown else ""
+            f"({', '.join(FAMILY)}); {how}.") if unknown else ""
     validators = sorted(glob.glob(os.path.join(root, "skills", "*", "scripts", "validate_audit.py")))
     if not validators:
         say(f"{me or 'audit'} hook: no skills/*/scripts/validate_audit.py under {root}; run the validator by hand.")

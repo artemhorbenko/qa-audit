@@ -38,8 +38,8 @@ After the run, `qa-reporter.js` prints one line per check (pass / warn / fail / 
 - `userAgent`: applied after the device preset, so it is really sent. Use a real desktop Chrome string when a host challenges headless browsers.
 - `waitS`: longest condition wait for an event, hit or tag (default 8). Checks never sleep a fixed time.
 - `block`: regexes of hosts to abort, added to the default list (form backends: Formspree, Getform, Basin, HubSpot form submissions; schedulers: Calendly, Chili Piper; error reporters: Sentry, Bugsnag, Rollbar, Datadog). `"blockDefaults": false` drops the defaults. Add the form's own action host when it is not on the list.
-- `allowWrite`: regexes of URLs where a write (POST, PUT, PATCH, DELETE) may go through. Empty by default: every request other than GET, HEAD or OPTIONS (a CORS preflight; the real write after it is still stopped) the page sends is aborted and listed as `blocked`, whatever its host. Add an entry only for a read-only endpoint that uses POST (a search or price API) and that the owner confirmed has no side effects; never a form, payment, message or CRM endpoint.
-- `dismiss`: selectors clicked after load when visible (consent banners with a backdrop otherwise make clicks time out). Many consent managers render two "Reject" buttons; the runner clicks the first visible one.
+- `allowWrite`: regexes of URLs where a write (POST, PUT, PATCH, DELETE) may go through. Empty by default: every request other than GET, HEAD or OPTIONS (a CORS preflight; the real write after it is still stopped) the page sends is aborted and listed as `blocked`, whatever its host. Add an entry only for a read-only endpoint that uses POST (a search or price API) and that the owner confirmed has no side effects; never a form, payment, message or CRM endpoint. A pattern that matches any URL (`.*`, `https?://`, `/`) is refused by the validator and by the runner.
+- `dismiss`: a selector or a list of selectors clicked after load when visible (never a submit control) (consent banners with a backdrop otherwise make clicks time out). Many consent managers render two "Reject" buttons; the runner clicks the first visible one.
 
 Every check has `id` (stable: `T01`, `T02`, … - the report's `tests[].id` and `detail[].test` point to it), `type`, optional `title` (display name), `skip`, `timeoutS`, `knownIssues`. Paths are relative to `baseURL`.
 
@@ -84,7 +84,7 @@ Every check answers analytics and ad hits (GA4 `/g/collect`, Google Ads, DoubleC
 3. One `no_h_scroll` for phone and tablet, one `axe` on the key page, one `sitemap`, one `page_links` - slow but cheap insurance. With a consent banner: one `consent`. With an error tracker: one `error_report`. Multilingual: one `hreflang` and one `no_text` on `title` per language.
 4. Keep it under ~25 checks and ~5 minutes; the point is that people actually run it after each deploy.
 
-Never add a check that clicks a submit button, pays, signs up, or sends a message. `validate_audit.py` refuses checks with `"submit": true` or a `click` on a submit control.
+Never add a check that clicks a submit button, pays, signs up, or sends a message. `validate_audit.py` refuses checks with `"submit": true` or a `click` / `selector` / `reject` / `accept` that names a submit control; at run time the runner never clicks a submit-capable control (a `<button>` in a form, `<input type=submit|image>`) in `click_event`, `consent` or `dismiss`, and every form submit in the browser context is cancelled (submit event, `form.submit()`, `requestSubmit()`).
 
 ## Fit for a WordPress QA service
 

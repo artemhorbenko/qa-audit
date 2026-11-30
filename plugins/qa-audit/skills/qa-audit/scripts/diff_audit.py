@@ -100,6 +100,9 @@ def ranked(items, audit=None):
 def item_list(a):
     for name in ("ops", "bugs"):
         if isinstance(a.get(name), list) and a[name]:
+            bad = [i for i, x in enumerate(a[name]) if not isinstance(x, dict)]
+            if bad:
+                raise ValueError(f"{name}[{bad[0]}] is not an object; run validate_audit.py first")
             return name, a[name]
     for name, v in a.items():  # any other ranked list
         if isinstance(v, list) and v and all(isinstance(x, dict) and {"I", "C", "E"} <= set(x) for x in v):
@@ -345,7 +348,11 @@ def main(argv=None):
     ap.add_argument("new")
     ap.add_argument("--md", help="write the Markdown here instead of stdout")
     a = ap.parse_args(argv)
-    text = diff(load(a.old), load(a.new), a.old, a.new)
+    try:
+        text = diff(load(a.old), load(a.new), a.old, a.new)
+    except ValueError as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        return 1
     if a.md:
         with open(a.md, "w", encoding="utf-8") as f:
             f.write(text)

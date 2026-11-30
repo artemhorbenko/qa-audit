@@ -13,6 +13,7 @@ import datetime
 import json
 import os
 import re
+import urllib.parse
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,14 @@ SKIP_REASONS = {"rate_limited", "captcha", "needs_login", "would_submit", "engin
 PREV_ST = {"fixed", "partial", "open", "new", "na", "decided"}
 VIA = {"opened", "api", "export", "snippet", "snapshot", "lab"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-CRED = re.compile(r"[?&](key|api_key|apikey|token|access_token)=", re.I)
+# query / fragment parameter names that carry credentials (compared lowercased); see credential_param
+SECRET_PARAMS = {
+    "key", "api_key", "apikey", "api-key", "token", "access_token", "refresh_token", "id_token", "auth_token",
+    "client_secret", "secret", "password", "passwd", "pass", "pwd", "sig", "signature", "auth", "authorization",
+    "sessionid", "session_id", "jwt", "bearer", "private_key", "access_key", "secret_key", "credential", "credentials",
+    "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-goog-signature", "x-goog-credential",
+}
+SECRET_SUFFIXES = ("_token", "-token", "_secret", "-secret", "_api_key", "-api-key", "_password", "_signature")
 TASK_ID = re.compile(r"^BUG-\d{2,}$")
 UNSAFE_PATH = re.compile(r"(^|[\\/])\.\.([\\/]|$)")
 TOKENS = re.compile(r"\{(health|qw|n|conf|passed|failed|warned|checks|crit|tests|nc)\}")
@@ -50,6 +58,22 @@ SUITE_REQ = {
     "axe": ["url"], "meta": ["url"], "robots_disallow": ["agent", ("disallowed", "allowed")],
     "consent": ["url", ("banner", "default")], "error_report": ["url"], "hreflang": ["url"],
 }
+
+
+def credential_param(url):
+    """Name of the first credential-like part of a URL (query, fragment or user:password@), else None."""
+    try:
+        u = urllib.parse.urlsplit(str(url))
+        if u.password is not None or (u.username and "@" in u.netloc):
+            return "user:password@"
+    except ValueError:
+        return None
+    for part in (u.query, u.fragment):
+        for name, _ in urllib.parse.parse_qsl(part, keep_blank_values=True):
+            n = name.strip().lower()
+            if n in SECRET_PARAMS or n.endswith(SECRET_SUFFIXES):
+                return name
+    return None
 
 
 def objs(parent, key, E, name=None):
@@ -133,6 +157,10 @@ def validate(a, base="."):
     if not isinstance(a, dict):
         return ["the file is not a JSON object"], []
     try:
+        json.dumps(a, allow_nan=False)
+    except ValueError:  # Python reads NaN/Infinity; the page's JSON.parse cannot
+        return ["the file contains NaN or Infinity: use a number or null (no data); the page cannot parse them"], []
+    try:
         return _validate(a, base)
     except Exception as e:  # last resort: a shape no guard below expected
         return [f"malformed audit.json stopped the check ({type(e).__name__}: {e}); compare the structure with references/audit.schema.json"], []
@@ -154,6 +182,8 @@ def _validate(a, base="."):
         W("text contains '<': HTML is shown as plain text; use [[...]] to highlight words")
 
     # areas
+    if not isinstance(a.get("areas"), list):
+        E("areas must be a list of the 11 QA areas")
     areas = [x for _, x in objs(a, "areas", E)]
     ids = [key(x.get("i")) for x in areas]
     if set(ids) != AREAS:
@@ -268,7 +298,10 @@ def _validate(a, base="."):
             E(f"detail[\"{oid}\"].test '{d['test']}' is not in tests")
         if not o.get("where"):
             W(f"{p} has no where (url / selector / file / plugin / setting): the agent hand-off needs a location")
-        if d.get("owner") and d["owner"] not in ("code", "admin", "decision"):
+        for k in ("code", "codeLang"):
+            if d.get(k) is not None and not isinstance(d[k], str):
+                E(f"detail[\"{oid}\"].{k} must be a string")
+        if d.get("owner") is not None and not (isinstance(d["owner"], str) and d["owner"] in ("code", "admin", "decision")):
             E(f"detail[\"{oid}\"].owner must be code, admin or decision")
         if not d.get("test") and o.get("x") == "bug":
             W(f"{p} has no automated test: add one to the suite so the fix is checked after each deploy")
@@ -325,6 +358,15 @@ def _validate(a, base="."):
     by_ref.update({key(s.get("name")): s for s in sources})
     if not sources:
         E("sources is empty: list what was used and what was missing")
+    # every source field the builders join or print must be a string (a number there crashes them)
+    for _i, _s in enumerate(a.get("sources") if isinstance(a.get("sources"), list) else []):
+        if not isinstance(_s, dict):
+            continue
+        if not (isinstance(_s.get("name"), str) and _s["name"].strip()):
+            E(f"sources[{_i}].name must be a non-empty string")
+        for _k in ("note", "url", "period", "date", "via"):
+            if _s.get(_k) is not None and not isinstance(_s[_k], str):
+                E(f"sources[{_i}].{_k} must be a string")
     for i, s in enumerate(sources):
         if s.get("status") not in STATUSES:
             E(f"sources[{i}].status must be ok, demo or no")
@@ -379,7 +421,8 @@ def validate_core(a):
     if ln is not None:
         if not isinstance(ln, dict) or not isinstance(ln.get("candidate"), str) or not isinstance(ln.get("ready"), bool):
             E("launch needs candidate (host) and ready (true/false)")
-        elif not all(isinstance(x, str) for x in ln.get("blockers") or []):
+        elif ln.get("blockers") is not None and not (isinstance(ln["blockers"], list)
+                                                     and all(isinstance(x, str) for x in ln["blockers"])):
             E("launch.blockers must be a list of strings")
         elif ln["ready"] is False and not ln.get("blockers"):
             W("launch.ready is false but launch.blockers is empty: say what blocks the launch")
@@ -439,7 +482,7 @@ def validate_core(a):
             elif s["id"] in seen:
                 E(f"{p}.id '{s['id']}' is used twice")
             seen.add(key(s["id"]))
-        if s.get("url") and CRED.search(str(s["url"])):
+        if s.get("url") and credential_param(str(s["url"])):
             E(f"{p}.url carries a credential-like parameter (key=, token=…): remove it, keys stay in env vars")
         if s.get("via") and s["via"] not in VIA:
             E(f"{p}.via must be one of {', '.join(sorted(VIA))}")
@@ -523,7 +566,7 @@ def _suite(s, E, W):
             alts = need if isinstance(need, tuple) else (need,)
             if not any(c.get(k) not in (None, "", [], {}) for k in alts):
                 E(f"{p} ({c.get('type')}) needs {' or '.join(alts)}")
-        if c.get("submit") or "submit" in str(c.get("click", "")).lower():
+        if c.get("submit") or any("submit" in str(c.get(k, "")).lower() for k in ("click", "selector", "reject", "accept")):
             E(f"{p} would submit a form: tests must stop before submit")
         if c.get("type") == "tag_present" and c.get("ids") and not (isinstance(c["ids"], list) and all(isinstance(x, str) and x for x in c["ids"])):
             E(f"{p}.ids must be a list of ids (e.g. [\"GTM-XXXX\"])")
@@ -561,6 +604,17 @@ def _suite(s, E, W):
         E("suite.baseline must be an http(s) URL")
     for k in ("block", "allowWrite"):
         regexes(E, f"suite.{k}", s.get(k), rx)
+    for x in s.get("allowWrite") or [] if isinstance(s.get("allowWrite"), list) else []:
+        try:
+            broad = isinstance(x, str) and any(re.search(x, u) for u in WRITE_PROBES)
+        except re.error:
+            broad = False  # js_regexes reports syntax errors
+        if broad:
+            E(f"suite.allowWrite {x!r} matches any URL: list only specific read-only POST endpoints the owner confirmed")
+    dm = s.get("dismiss")
+    if dm is not None and not ((isinstance(dm, str) and dm.strip())
+                               or (isinstance(dm, list) and all(isinstance(x, str) and x.strip() for x in dm))):
+        E("suite.dismiss must be a selector or a list of selectors (strings)")
     substrings(E, "suite.ignoreUrls", s.get("ignoreUrls"))
     js_regexes(E, rx)
     d = s.get("delayMs")
@@ -568,6 +622,11 @@ def _suite(s, E, W):
         E("suite.delayMs must be a number (milliseconds)")
     elif (d or 0) < 500:
         W("suite.delayMs below 500: many hosts block fast crawlers (429, captcha); keep 1000+")
+
+
+# allowWrite must not match these: a regex that does is a catch-all and turns the write guard off.
+WRITE_PROBES = ("https://qa-probe.invalid/", "https://qa-probe.invalid/contact",
+                "https://qa-probe.invalid/wp-admin/admin-ajax.php")
 
 
 def regexes(E, name, v, out, flags=""):

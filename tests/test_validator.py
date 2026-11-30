@@ -59,6 +59,22 @@ expect("bad JS regex in allowWrite", lambda a: a["suite"].__setitem__("allowWrit
 expect("bad flags", check(pattern="x", flags="zz"), "flags")
 if any("ignoreUrls" in e for e in errors(lambda a: a["suite"].__setitem__("ignoreUrls", ["/wp-json/?x"]))):
     fails.append("ignoreUrls are substrings, not regexes: '?x' must be accepted")
+# review round 3
+expect("catch-all allowWrite", lambda a: a["suite"].__setitem__("allowWrite", [".*"]), "matches any URL")
+expect("suite.dismiss not a selector", lambda a: a["suite"].__setitem__("dismiss", 1), "suite.dismiss")
+expect("click_event selector on a submit control",
+       lambda a: a["suite"]["checks"].append({"id": "TX2", "type": "click_event", "url": "/", "selector": "button[type=submit]", "event": "x"}),
+       "would submit")
+expect("launch.blockers as an object",
+       lambda a: a.__setitem__("launch", {"candidate": BASE["suite"]["baseURL"], "ready": False, "blockers": {"x": "y"}}), "launch.blockers")
+expect("source without a name", lambda a: a["sources"][0].pop("name"), "sources[0].name")
+expect("detail.code not a string", lambda a: next(iter(a["detail"].values())).__setitem__("code", 7), ".code")
+expect("detail.owner as a list", lambda a: next(iter(a["detail"].values())).__setitem__("owner", []), ".owner")
+expect("areas missing", lambda a: a.pop("areas"), "areas")
+expect("NaN", lambda a: a["kpis"][0].__setitem__("v", float("nan")) if a.get("kpis") else a.__setitem__("x", float("inf")), "NaN")
+if any("allowWrite" in e for e in errors(lambda a: a["suite"].__setitem__("allowWrite", ["^https://api\\.example\\.com/search$"]))):
+    fails.append("a specific allowWrite endpoint must be accepted")
+
 for f in fails:
     print("FAIL", f)
 print("OK" if not fails else f"{len(fails)} failure(s)")

@@ -3,7 +3,7 @@
 
 Usage:
   python claims.py audit.json [--out claims.md]   write the checklist (stdout without --out)
-  python claims.py --check claims.md [--legacy]   read it back; exit 1 if a top-3 claim is
+  python claims.py --check claims.md audit.json   read it back; exit 1 if a top-3 claim is
                                                   unresolved, rejected or has no source cited
 
 A claim is any text field that contains a digit or a quotation (flagged "has: digits, quote"),
@@ -18,7 +18,9 @@ Set `status:` to confirmed, rejected or unresolved (a short note may follow, e.g
 "status: rejected (page says 11, not 12)"); the box is cosmetic, only the status counts.
 The file starts with a `<!-- claims-top3: [...] -->` comment listing the top-3 paths: --check
 fails unless every one of them is present, parseable, confirmed and cites a source (a top-3
-line showing "no source cited" fails even when marked confirmed). A checklist without the header
+line showing "no source cited" fails even when marked confirmed). Pass audit.json with --check:
+the top-3 paths are then recomputed from it, and a header that does not match (lines dropped
+from both the header and the list) fails; without it only a warning is printed. A checklist without the header
 fails too, unless --legacy is given (old checklists: only lines tagged [top-3] are gated). Top-3 = the three
 first ops/bugs in the skill's report order (see rank_order), with their `detail` and `plans` entries.
 Standard library only.
@@ -196,11 +198,15 @@ def extract(a):
     return out
 
 
+def _in_top(p, tops):
+    return any(p == t or p.startswith(t + ".") or p.startswith(t + "[") for t in tops)
+
+
 def write(a, out_path):
     tops = top3_prefixes(a)
 
     def is_top(p):
-        return any(p == t or p.startswith(t + ".") or p.startswith(t + "[") for t in tops)
+        return _in_top(p, tops)
 
     claims = extract(a)
     top = [c for c in claims if is_top(c[0])]
@@ -224,7 +230,7 @@ def write(a, out_path):
     return 0
 
 
-def check(path, legacy=False):
+def check(path, legacy=False, audit=None):
     counts = {s: 0 for s in STATUSES}
     top = {s: 0 for s in STATUSES}
     bad, expected, seen, unparsed = [], None, {}, 0
@@ -262,6 +268,15 @@ def check(path, legacy=False):
                 bad.append(f"top-3 claim {st}: `{p}` · {m.group(4)}")
             elif m.group(4).endswith(NO_SOURCE):
                 bad.append(f"top-3 claim has no source cited (add `src` in audit.json): `{p}` · {m.group(4)}")
+    if audit is not None:
+        want = [p for p, _, _ in extract(audit) if _in_top(p, top3_prefixes(audit))]
+        if expected is None or sorted(set(expected)) != sorted(set(want)):
+            print("[ERROR] the claims-top3 header does not match the top 3 of the audit.json "
+                  "(re-run claims.py audit.json --out claims.md; restore lines, don't delete them)")
+            return 1
+    else:
+        print("[WARN] no audit.json given: the top 3 is taken from the checklist's own header; "
+              "pass it (claims.py --check claims.md audit.json) to verify the header")
     total = sum(counts.values())
     if not total and not expected:
         print(f"[ERROR] no checklist lines found in {path}")
@@ -291,25 +306,27 @@ def check(path, legacy=False):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("audit", nargs="?", help="audit.json to extract claims from")
+    ap.add_argument("audit", nargs="?", help="audit.json to extract claims from (with --check: to verify the top 3)")
     ap.add_argument("--out", help="write the checklist here (default: stdout)")
     ap.add_argument("--check", metavar="CLAIMS_MD", help="read a marked checklist and gate the top 3")
     ap.add_argument("--legacy", action="store_true",
                     help="with --check: accept a checklist without the claims-top3 header (gate [top-3] tags only)")
     a = ap.parse_args(argv)
+    if not a.audit and not a.check:
+        ap.error("give audit.json, or --check claims.md [audit.json]")
+    data = None
+    if a.audit:
+        try:
+            with open(a.audit, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] cannot read {a.audit}: {e}")
+            return 1
+        if not isinstance(data, dict):
+            print("[ERROR] the file is not a JSON object")
+            return 1
     if a.check:
-        return check(a.check, a.legacy)
-    if not a.audit:
-        ap.error("give audit.json, or --check claims.md")
-    try:
-        with open(a.audit, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as e:
-        print(f"[ERROR] cannot read {a.audit}: {e}")
-        return 1
-    if not isinstance(data, dict):
-        print("[ERROR] the file is not a JSON object")
-        return 1
+        return check(a.check, a.legacy, data)
     return write(data, a.out)
 
 

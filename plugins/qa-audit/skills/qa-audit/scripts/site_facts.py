@@ -25,11 +25,16 @@ User-Agent by default (--ua), redirects are never followed automatically (each h
 recorded; a loop or more than 10 hops is an error), non-ASCII paths are percent-encoded,
 one retry on a network error (paced like every other request), timeouts. A "security check" /
 "access denied" title on a normal 200 page is a warning (`wall_warning`), not a stop.
+A public site never leads the script into a local network: a redirect or sitemap entry that
+resolves to a loopback, private or link-local address is refused (auditing a local URL directly
+stays allowed).
 The script never solves captchas, never sends forms and never takes credentials.
 
 Exit codes: 0 done, 1 bad input or every request failed, 3 stopped at a bot wall.
 """
 import argparse
+import functools
+import ipaddress
 import json
 import os
 import re
@@ -123,6 +128,37 @@ def encode_url(url):
     return urllib.parse.urlunsplit((p.scheme, netloc, path, query, ""))
 
 
+@functools.lru_cache(maxsize=256)
+def _is_local_host(host):
+    """True when `host` is, or resolves to, a loopback, private, link-local, multicast or other
+    non-public address. Unresolvable hosts count as public (the fetch itself will fail)."""
+    host = (host or "").strip("[]")
+    if not host:
+        return False
+    try:
+        ips = {ai[4][0] for ai in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError):
+        return False
+    for ip in ips:
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            continue
+        if not a.is_global or a.is_multicast:
+            return True
+    return False
+
+
+def check_pivot(origin, target):
+    """ValueError when a public `origin` leads to a `target` on a local/private address (a redirect
+    or a sitemap <loc> pointing into the auditor's own network). Auditing a local site stays allowed:
+    an origin that is itself local may go anywhere."""
+    t = urllib.parse.urlsplit(target).hostname
+    o = urllib.parse.urlsplit(origin).hostname
+    if t and _is_local_host(t) and not _is_local_host(o):
+        raise ValueError(f"{target} is on a local/private address, reached from public {o}; not fetched")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -206,17 +242,21 @@ class Pacer:
         self.last = time.monotonic()
 
 
-def get_chain(url, ua, timeout, pacer):
+def get_chain(url, ua, timeout, pacer, origin=None):
     """Follow redirects by hand. Returns (chain, final_status, headers, body, final_url).
 
     A redirect loop or more than MAX_HOPS hops ends the chain with a hop that has a "note";
-    redirect_problem(chain) returns it."""
+    redirect_problem(chain) returns it. Every hop (and `url` itself, when it came from `origin`,
+    e.g. a sitemap) goes through check_pivot: ValueError when a public site points at a local address."""
     chain, cur = [], encode_url(url)
+    origin = origin or cur
+    check_pivot(origin, cur)
     for _ in range(MAX_HOPS + 1):
         status, headers, body = fetch(cur, ua, timeout, pacer)
         loc = headers.get("Location")
         if 300 <= status < 400 and loc:
             nxt = encode_url(urllib.parse.urljoin(cur, loc))
+            check_pivot(origin, nxt)
             chain.append({"url": cur, "status": status, "location": nxt})
             if any(h["url"] == nxt for h in chain):
                 chain.append({"url": nxt, "status": None, "location": None, "note": "redirect loop"})
@@ -494,7 +534,7 @@ class BotWall(Exception):
         self.url, self.reason = url, reason
 
 
-def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0):
+def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0, origin=None):
     """Every <loc> under a sitemap or sitemap index. Children that fail are skipped with a
     warning; a bot wall raises BotWall (it propagates through the recursion)."""
     seen = seen if seen is not None else set()
@@ -502,7 +542,7 @@ def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0):
         return []
     seen.add(url)
     try:
-        chain, status, headers, body, final = get_chain(url, ua, timeout, pacer)
+        chain, status, headers, body, final = get_chain(url, ua, timeout, pacer, origin)
     except ValueError as e:
         print(f"[WARN] sitemap {url}: {e}; skipped", file=sys.stderr)
         return []
@@ -537,7 +577,7 @@ def sitemap_urls(url, ua, timeout, pacer, seen=None, depth=0):
     if tag == "sitemapindex":
         out = []
         for loc in locs:
-            out += sitemap_urls(loc, ua, timeout, pacer, seen, depth + 1)
+            out += sitemap_urls(loc, ua, timeout, pacer, seen, depth + 1, origin or url)
         return out
     return locs
 
@@ -570,6 +610,15 @@ def cmd_crawl(a):
         with open(a.urls, encoding="utf-8") as fh:
             urls = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
     urls = list(dict.fromkeys(urls))
+    if a.sitemap:  # a public sitemap may not send the crawler into the local network
+        kept = []
+        for u in urls:
+            try:
+                check_pivot(a.sitemap, encode_url(u))
+                kept.append(u)
+            except ValueError as e:
+                print(f"[WARN] sitemap entry skipped: {e}", file=sys.stderr)
+        urls = kept
     if not urls:
         die("no URLs found (check the sitemap address or the --urls file)")
     done = read_done(a.out)

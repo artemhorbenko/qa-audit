@@ -8,6 +8,9 @@
 // it matches suite.allowWrite. Stopped requests are listed as "blocked", allowed
 // writes as "sent". The route is on the browser context and is set before the
 // first navigation, so popups and new pages opened by the site are guarded too.
+// The context also cancels every form submit (submit event, form.submit(),
+// requestSubmit()), and the runner never clicks a submit control (click_event,
+// dismiss, consent): a test that would has to fail, not send.
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
@@ -51,6 +54,10 @@ const BLOCK = new RegExp((suite.blockDefaults === false ? [] : BLOCK_DEFAULT).co
 // Writes (POST, PUT, PATCH, DELETE...) are aborted unless the URL matches one of
 // these regexes: an explicit opt-in per endpoint, never a default.
 const ALLOW_WRITE = (suite.allowWrite || []).length ? new RegExp(suite.allowWrite.join('|')) : null;
+// A catch-all allowWrite (".*", "https?://", "/") would turn the guard off: refuse to run.
+if (ALLOW_WRITE && ['https://qa-probe.invalid/', 'https://qa-probe.invalid/contact', 'https://qa-probe.invalid/wp-admin/admin-ajax.php'].some(u => ALLOW_WRITE.test(u))) {
+  throw new Error('suite.allowWrite matches any URL: list only specific read-only POST endpoints (see references/test-suite.md)');
+}
 // OPTIONS is a CORS preflight: it carries no body and the browser sends the real request
 // (a write, aborted unless allowWrite) only after it.
 const READ = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -60,9 +67,30 @@ const isStopped = u => ANALYTICS.test(u) || BLOCK.test(u);
 // analytics hits get an empty 204 (the page sees success, no console noise);
 // block-list hosts and non-allow-listed writes are aborted. All are recorded in one
 // state shared by the context's pages; nothing stopped reaches the host.
+// Cancels every form submission in every page of the context, before the site's own handlers.
+const NO_SUBMIT = () => {
+  addEventListener('submit', e => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  try { HTMLFormElement.prototype.submit = function () { /* qa-audit: never submit */ }; } catch (e) { /* */ }
+};
+// A control whose click submits a form: <button> (type submit or none) or <input type=submit|image> with a form.
+const IS_SUBMIT = el => {
+  const t = (el.getAttribute('type') || '').toLowerCase();
+  if (el.tagName === 'BUTTON') return !!el.form && (t === '' || t === 'submit');
+  if (el.tagName === 'INPUT') return t === 'submit' || t === 'image';
+  return false;
+};
+// Clicks `el` unless it is a submit control (then throws, so the check fails with the reason).
+async function safeClick(el, what, opts = {}) {
+  if (await el.evaluate(IS_SUBMIT).catch(() => false)) {
+    throw new Error(`${what} is a submit control: the runner never clicks it (tests must stop before submit)`);
+  }
+  return el.click({ noWaitAfter: true, ...opts });
+}
+
 async function guard(ctx) {
   if (ctx.__qa) return ctx.__qa;
   const st = ctx.__qa = { hits: [], blocked: [], sent: [], stopped: new Set() };  // stopped: URLs the runner itself stopped
+  await ctx.addInitScript(NO_SUBMIT);
   await ctx.route('**/*', r => {
     const q = r.request(), u = q.url(), m = q.method();
     if (ANALYTICS.test(u)) { st.hits.push(u); st.stopped.add(u); return r.fulfill({ status: 204, body: '' }); }
@@ -81,7 +109,7 @@ async function dismiss(page) {
   for (const sel of [].concat(suite.dismiss || [])) {
     const el = page.locator(sel).filter({ visible: true }).first();
     if (await el.count().catch(() => 0)) {
-      await el.click({ timeout: 3000, noWaitAfter: true }).catch(() => {});
+      await safeClick(el, `dismiss ${sel}`, { timeout: 3000 }).catch(() => {});
       await el.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
     }
   }
@@ -191,7 +219,7 @@ const RUN = {
     const el = page.locator(c.selector).filter({ visible: true }).first();
     await expect(el, `${c.selector} exists`).toHaveCount(1);
     await el.scrollIntoViewIfNeeded();
-    await el.click({ noWaitAfter: true });
+    await safeClick(el, c.selector);
     await expectEvent(page, c.event, `GA4 event "${c.event}" after clicking ${c.selector}`);
   },
 
@@ -244,12 +272,12 @@ const RUN = {
       await open(page, c.url, { noDismiss: true });
     };
     if (c.reject) {
-      await page.locator(c.reject).filter({ visible: true }).first().click({ noWaitAfter: true });
+      await safeClick(page.locator(c.reject).filter({ visible: true }).first(), c.reject);
       if (c.banner) await expect(page.locator(c.banner).first(), 'banner hidden after reject').toBeHidden({ timeout: WAIT });
       if (c.accept) await fresh();
     }
     if (c.accept) {
-      await page.locator(c.accept).filter({ visible: true }).first().click({ noWaitAfter: true });
+      await safeClick(page.locator(c.accept).filter({ visible: true }).first(), c.accept);
       if (c.banner) await expect(page.locator(c.banner).first(), 'banner hidden after accept').toBeHidden({ timeout: WAIT });
       for (const id of c.ids || []) await expect.poll(() => hasId(page, id), { message: `${id} loads after accept`, timeout: WAIT }).toBe(true);
     }

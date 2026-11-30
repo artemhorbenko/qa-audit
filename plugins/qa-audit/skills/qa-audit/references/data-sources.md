@@ -138,7 +138,7 @@ to the audit.
 2. A separate agent that did not see your reasoning (in Claude Code, a subagent) re-traces each claim to the
    cached sources and sets `status:` to confirmed, rejected or unresolved on every line.
 3. Fix or drop what was rejected. An unresolved claim cannot stay in the top 3.
-   `python scripts/claims.py --check claims.md` must exit 0 before you publish.
+   `python scripts/claims.py --check claims.md audit.json` must exit 0 before you publish.
 4. State the counts (checked, corrected, dropped) in "How this report was made".
 
 ### Previous audits
