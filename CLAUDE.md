@@ -60,4 +60,4 @@ Before committing a template or script change, run them on every `$S/assets/exam
 
 ## Related repos
 
-Same report core and design: `product-lens-audit` (reference; shared core changes are made there first, then copied), `seo-audit`, `ui-review`, `ux-review`, `competitor-teardown` (all under github.com/artemhorbenko).
+Same report core and design: `product-lens-audit` (reference; shared core changes are made there first, then copied), `seo-lens-audit`, `ui-review`, `ux-review`, `competitor-teardown` (all under github.com/artemhorbenko).

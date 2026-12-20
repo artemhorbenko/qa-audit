@@ -22,14 +22,16 @@ import subprocess
 import sys
 
 MAX_CHARS = 6000
-FAMILY = ("product-lens-audit", "seo-audit", "qa-audit", "ui-review", "ux-review", "competitor-teardown")
+FAMILY = ("product-lens-audit", "seo-lens-audit", "qa-audit", "ui-review", "ux-review", "competitor-teardown")
+# Old skill names that audit.json files and installed plugins may still carry.
+RENAMED = {"seo-audit": "seo-lens-audit"}
 # Top-level keys that tell the family's schemas apart (first match wins).
 SIGNATURES = [
     ("competitor-teardown", lambda a: "criteria" in a or "products" in a),
     ("qa-audit", lambda a: "bugs" in a),
     ("ui-review", lambda a: "shots" in a or "maturity" in a),
     ("ux-review", lambda a: "persona" in a or "testplan" in a),
-    ("seo-audit", lambda a: "checks" in a and "stage" in a),
+    ("seo-lens-audit", lambda a: "checks" in a and "stage" in a),
     ("product-lens-audit", lambda a: "stage" in a or "funnel" in a),
 ]
 
@@ -65,8 +67,10 @@ def owner_of(path):
     if not isinstance(a, dict):
         return None, None
     skill = a.get("skill")
-    if isinstance(skill, str) and skill.strip() in FAMILY:
-        return skill.strip(), None
+    if isinstance(skill, str):
+        name = RENAMED.get(skill.strip(), skill.strip())
+        if name in FAMILY:
+            return name, None
     unknown = str(skill) if skill not in (None, "") else None
     for name, test in SIGNATURES:
         if test(a):
@@ -92,6 +96,7 @@ def main():
         return
     root = plugin_root()
     me = plugin_name(root)
+    me = RENAMED.get(me, me)
     owner, unknown = owner_of(path)
     if owner and owner != me and (me or unknown):
         return

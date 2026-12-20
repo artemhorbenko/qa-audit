@@ -7,7 +7,7 @@ A Claude skill that QA-tests a live website after a deploy or redesign and hands
 3. **A hand-off for AI agents** (`handoff.md`, plus the same tasks as `tasks.json`): the same bugs as plain tasks with exact locations, fix code, who has to act and the test that proves each fix, ready to give to Claude Code, Cursor or Codex. [Example](docs/example-handoff.md), [tasks.json](docs/example-tasks.json).
 4. **Deterministic Playwright tests** to rerun after every deploy, or on a launch candidate and the live site side by side. They never submit forms, never send events to your analytics and block form backends, schedulers and error reporters.
 
-**Live demo:** [English report](https://claude.ai/artifact/4mXJrvNQ9Mb5NGobzLibgs) (fictional site "Harbourline Cargo", made-up data).
+**Demo:** the screenshots on this page (fictional site "Harbourline Cargo", made-up data) · [example hand-off](docs/example-handoff.md) · [tasks.json](docs/example-tasks.json).
 
 The report has the same design as [product-lens-audit](https://github.com/artemhorbenko/product-lens-audit): annual-report look, light and dark themes, a tooltip for every term, and stacked tables on phones. This skill covers QA only; strategy and growth belong to product-lens-audit.
 
@@ -171,7 +171,7 @@ MIT - see [LICENSE](LICENSE).
 3. **Hand-off для AI-агентів** (`handoff.md` і `tasks.json`): ті самі баги як задачі без дизайну — точне місце, код фіксу, хто має діяти і тест, що доводить виправлення. Його можна одразу віддати Claude Code чи Cursor. [Приклад](docs/example-handoff.md).
 4. **Детерміновані Playwright-тести**, які можна запускати після кожного деплою. Форм вони не надсилають і подій в аналітику не шлють.
 
-**Демо:** [звіт англійською](https://claude.ai/artifact/4mXJrvNQ9Mb5NGobzLibgs) (вигаданий сайт «Harbourline Cargo», умовні дані).
+**Демо:** скріншоти на цій сторінці (вигаданий сайт «Harbourline Cargo», умовні дані) · [приклад hand-off](docs/example-handoff.md) · [tasks.json](docs/example-tasks.json).
 
 **11 областей у 4 групах:**
 - **Працює:** ключові сценарії, форми й валідація (без надсилання), посилання й редіректи.

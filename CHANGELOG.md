@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `audit.json` files from `seo-lens-audit` (the new name of `seo-audit`) are recognized; the old name still works.
 - Launch checks name the candidate and the live host in the chat reply, list blockers apart from the other bugs and explain how to run the tests on both hosts.
 
 ## 1.2.0 - 2026-11-29

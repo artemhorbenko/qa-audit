@@ -38,7 +38,8 @@ SEV_ORDER = ("blocker", "critical", "major", "minor", "trivial")
 #   qa-audit  bugs: severity (blocker..trivial), then ICE, then file order
 #   ux-review ops:  ICE desc, then numeric sev desc, then file order
 #   ui-review and every other skill: ICE desc, then file order
-RANK_RULES = {"qa-audit": "sev", "ux-review": "ice_sev", "ui-review": "ice", "seo-audit": "ice",
+RANK_RULES = {"qa-audit": "sev", "ux-review": "ice_sev", "ui-review": "ice", "seo-lens-audit": "ice",
+              "seo-audit": "ice",  # old name of seo-lens-audit, still in older audit.json files
               "product-lens-audit": "ice", "competitor-teardown": "ice"}
 
 
