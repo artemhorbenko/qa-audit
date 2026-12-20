@@ -8,11 +8,11 @@
   "should_trigger": true
  },
  {
-  "query": "Check if GA4 events fire on the contact form",
+  "query": "Check if GA4 events fire on the contact form at https://harbourline.example/contact",
   "should_trigger": true
  },
  {
-  "query": "Find broken links and redirects after the migration",
+  "query": "Find broken links and redirects on https://harbourline.example after the migration",
   "should_trigger": true
  },
  {
@@ -20,7 +20,7 @@
   "should_trigger": true
  },
  {
-  "query": "Is our site OK on mobile and Safari after the redesign?",
+  "query": "Is our site https://harbourline.example OK on mobile and Safari after the redesign?",
   "should_trigger": true
  },
  {
@@ -28,7 +28,7 @@
   "should_trigger": true
  },
  {
-  "query": "Smoke-test staging before launch",
+  "query": "Smoke-test https://staging.harbourline.example before launch",
   "should_trigger": true
  },
  {

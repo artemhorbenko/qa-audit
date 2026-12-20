@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Launch checks name the candidate and the live host in the chat reply, list blockers apart from the other bugs and explain how to run the tests on both hosts.
+
 ## 1.2.0 - 2026-11-29
 
 - **Same output names as the rest of the audit family:** `report.html`, `handoff.md` and `tasks.json` next to `audit.json` (`build_report.py audit.json` with no out path writes there). `tasks.json` is the shared task shape (id, priority, ICE, severity, owner, depends_on, steps, accept, verify, evidence, status); `build_handoff.py --json tasks.json` writes it. `index.html` / `qa-handoff.md` still work for this version.
