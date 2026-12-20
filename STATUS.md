@@ -6,6 +6,7 @@ Living state of the work. Update at the end of every session. Public repo: no re
 
 ## Done recently
 
+- Versioning (maintainer decision 2026-12-21): no version bump until the marketplace release, which will be 1.0.0. No one else has installed the plugins yet.
 - Release prep, part 2 (2026-12-20): private demo link replaced by fresh screenshots and the example hand-off. GitHub description and topics set. Version, tag and release: maintainer.
 - Release prep (2026-12-20, local): plugin evals 3 of 3, trigger evals 13 of 14, runner fixture as documented; the launch reply names both hosts. Details in `evals/results.md`.
 - Review round 2 (local): runner routes the whole browser context before the first navigation with one shared record (popups and new pages are guarded); OPTIONS (CORS preflight) passes like GET/HEAD; tag_present ignores ids in JS/HTML comments and needs a token boundary on both sides (`-` included); no_h_scroll samples the whole window and keeps the max; launch candidate/baseline host mismatch with the suite is an error; suite regexes are checked as JavaScript (Node when installed; Python-only syntax always rejected); `ignoreUrls` are substrings, as the runner uses them. Runner fixture F38-F40 added; `tests/test_validator.py` added.
