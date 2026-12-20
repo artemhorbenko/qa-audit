@@ -15,3 +15,5 @@ Scores 1-5: **F** known issues found (of those given in the brief), **E** eviden
 |---|---|---|
 | `claude plugin eval` | 3 cases: 1 passed, 1 failed, 1 timed out at 300 s, then 3 of 3 after the fix | `launch-candidate`: the chat reply did not name both hosts or say that the suite runs on both. Added the rule. `names-three-files` needs about 330 s; time limit raised to 900 s. `runner-fixture`: every check ended as documented. |
 | `trigger-evals.json` | see notes | 13 of 14 prompts work in every run. 4 prompts named no site; they now name a fictional one. Open: the GA4 contact-form prompt starts the skill in 1 of 2 runs. |
+
+After a Codex review: The `three-files` graders accepted two of three files; they now need all three, and every passing answer above names all three.

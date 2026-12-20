@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: "report\\.html[\\s\\S]*handoff\\.md[\\s\\S]*tasks\\.json|tasks\\.json[\\s\\S]*handoff\\.md|handoff\\.md[\\s\\S]*tasks\\.json"
+pattern: "^(?=[\\s\\S]*report\\.html)(?=[\\s\\S]*handoff\\.md)(?=[\\s\\S]*tasks\\.json)"
 flags: i
 match: contains
 ---
